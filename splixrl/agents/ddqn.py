@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from ..game import N_ACTIONS
 from ..obs import ObsConfig
@@ -42,6 +43,52 @@ class DDQNConfig:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+class ReplayBuffer:
+    """Fixed-size circular buffer of (s, a, r, s', done) transitions.
+
+    Grids are stored as uint8 (their values are 0/1), which cuts memory 4x.
+    ``done`` is True only when the episode really ended (death or a decided
+    game), never on the step limit: at the step limit we still bootstrap.
+    """
+
+    def __init__(self, capacity: int, grid_shape: tuple[int, int, int], n_vec: int, seed: int = 0):
+        self.capacity = capacity
+        self.grid = np.zeros((capacity, *grid_shape), np.uint8)
+        self.vec = np.zeros((capacity, n_vec), np.float32)
+        self.action = np.zeros(capacity, np.int64)
+        self.reward = np.zeros(capacity, np.float32)
+        self.next_grid = np.zeros((capacity, *grid_shape), np.uint8)
+        self.next_vec = np.zeros((capacity, n_vec), np.float32)
+        self.done = np.zeros(capacity, np.float32)
+        self.pos = 0
+        self.size = 0
+        self.rng = np.random.default_rng(seed)
+
+    def __len__(self) -> int:
+        return self.size
+
+    def add(self, obs: dict, action: int, reward: float, next_obs: dict, done: bool) -> None:
+        i = self.pos
+        self.grid[i] = obs["grid"]
+        self.vec[i] = obs["vec"]
+        self.action[i] = action
+        self.reward[i] = reward
+        self.next_grid[i] = next_obs["grid"]
+        self.next_vec[i] = next_obs["vec"]
+        self.done[i] = float(done)
+        self.pos = (i + 1) % self.capacity
+        self.size = min(self.size + 1, self.capacity)
+
+    def sample(self, n: int, device) -> tuple[torch.Tensor, ...]:
+        idx = self.rng.integers(0, self.size, size=n)
+
+        def t(x, dtype=torch.float32):
+            return torch.as_tensor(x[idx], dtype=dtype, device=device)
+
+        return (t(self.grid), t(self.vec), t(self.action, torch.int64), t(self.reward),
+                t(self.next_grid), t(self.next_vec), t(self.done))
 
 
 class QNetwork(nn.Module):
@@ -108,6 +155,27 @@ class DDQNAgent(Agent):
             return int(self.rng.integers(self.cfg.n_actions))
         grid, vec = obs_to_torch(obs, self.device)
         return int(self.q(grid, vec).argmax(dim=1).item())
+
+    # -- learning ------------------------------------------------------------------
+    def update(self, batch: tuple[torch.Tensor, ...]) -> float:
+        """One Double DQN gradient step on a replay batch. Returns the loss."""
+        grid, vec, action, reward, next_grid, next_vec, done = batch
+        q = self.q(grid, vec).gather(1, action[:, None]).squeeze(1)
+        with torch.no_grad():
+            next_action = self.q(next_grid, next_vec).argmax(dim=1, keepdim=True)  # online net selects
+            next_q = self.q_target(next_grid, next_vec).gather(1, next_action).squeeze(1)  # target net evaluates
+            target = reward + self.cfg.gamma * (1.0 - done) * next_q
+        loss = F.smooth_l1_loss(q, target)  # Huber loss, as in the DQN papers
+
+        self.optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        nn.utils.clip_grad_norm_(self.q.parameters(), self.cfg.grad_clip)
+        self.optimizer.step()
+
+        self.q_updates += 1
+        if self.q_updates % self.cfg.target_update == 0:
+            self.q_target.load_state_dict(self.q.state_dict())
+        return float(loss.item())
 
     # -- checkpoints ---------------------------------------------------------------
     def save(self, path: str, extra: dict | None = None) -> None:
