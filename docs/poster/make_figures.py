@@ -62,12 +62,12 @@ def bars():
             ax.text(xi, 0.03, f"{mi:.2f}", ha="center", va="bottom", color="white", fontsize=12,
                     fontfamily=ROUNDED, rotation=90)
     loop = [st.mean(float(r["win_rate"]) for r in rows["loop"][b]) for b in BOTS]
-    ax.bar(x + 1.5 * w, loop, w * 0.92, color=COL["bot"], edgecolor=DARKER["bot"], linewidth=2.5, label="loop bot")
+    ax.bar(x + 1.5 * w, loop, w * 0.92, color=COL["bot"], edgecolor=DARKER["bot"], linewidth=2.5, label="Loop bot")
     for xi, mi in zip(x + 1.5 * w, loop):
         ax.text(xi, mi + 0.02, f"{mi:.2f}", ha="center", va="bottom", color="#D8D2CE", fontsize=12, fontfamily=ROUNDED)
-    ax.set_xticks(x, [f"vs {b}" for b in BOTS], fontsize=15, fontfamily=ROUNDED)
+    ax.set_xticks(x, [f"Against\n{b}" for b in BOTS], fontsize=14, fontfamily=ROUNDED)
     ax.set_ylim(0, 1.08)
-    ax.set_ylabel("win rate", fontsize=15)
+    ax.set_ylabel("Win rate", fontsize=15)
     ax.tick_params(axis="y", labelsize=13)
     ax.yaxis.grid(True, alpha=0.12)
     ax.set_axisbelow(True)
@@ -98,11 +98,11 @@ def curves():
             xs = np.array(steps) / 1000
             ax.plot(xs, m, color=COL[key], lw=3.5, label=label, solid_capstyle="round")
             ax.fill_between(xs, np.clip(m - sd, 0, 1), np.clip(m + sd, 0, 1), color=COL[key], alpha=0.18, lw=0)
-        ax.set_title(f"vs {bot}", pad=8, fontfamily=ROUNDED)
-        ax.set_xlabel("training steps (thousands)")
+        ax.set_title(f"Against {bot}", pad=8, fontfamily=ROUNDED)
+        ax.set_xlabel("Training steps (thousands)")
         ax.set_ylim(0, 1.02)
         ax.yaxis.grid(True, alpha=0.12)
-    axes[0].set_ylabel("win rate")
+    axes[0].set_ylabel("Win rate")
     # no legend: the colours match every other figure and the caption names them
     fig.tight_layout()
     fig.savefig(OUT / "fig_curves.png", dpi=300)
@@ -135,8 +135,8 @@ def heatmap():
             ax.text(j, i - 0.04, txt, ha="center", va="center", fontsize=26, color="white", fontfamily=ROUNDED)
     ax.set_xticks(range(3), labels, fontsize=15, fontfamily=ROUNDED)
     ax.set_yticks(range(3), labels, fontsize=15, fontfamily=ROUNDED)
-    ax.set_xlabel("against", fontsize=15)
-    ax.set_ylabel("games won by", fontsize=15)
+    ax.set_xlabel("Against", fontsize=15)
+    ax.set_ylabel("Games won by", fontsize=15)
     for s in ax.spines.values():
         s.set_visible(False)
     ax.tick_params(length=0)
