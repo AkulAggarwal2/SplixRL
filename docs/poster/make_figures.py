@@ -20,7 +20,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.patches import Circle, FancyBboxPatch, Rectangle
+from matplotlib.patches import FancyBboxPatch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -150,7 +150,15 @@ def heatmap():
 
 
 def board():
-    """One real moment from a Double DQN vs PPO game, drawn in Splix's look."""
+    """One real moment from a Double DQN vs PPO game, drawn the way the Splix client draws it.
+
+    Sizes follow the open-source client (jespertheend/splix, client/src/main.js), where a tile
+    is 10 units: empty tiles are a 7-unit square over a darker one offset by 1, land a 9-unit
+    square over a darker one offset by 1, a trail a 6-unit round-capped line through the tile
+    centres in the player's bright colour over a darker copy 1 unit down-right, with faint
+    diagonal stripes multiplied over it, and a head a 6-unit-radius shaded circle."""
+    from PIL import Image, ImageDraw
+
     from splixrl import SplixEnv
     from splixrl.evaluation import make_actor
     from splixrl.game import EMPTY
@@ -169,45 +177,96 @@ def board():
             if all(p.alive for p in g.players) and t > 60 and any(p.trail for p in g.players):
                 score = min((g.owner == p.pid).sum() for p in g.players) + 2 * sum(len(p.trail) for p in g.players)
                 if best is None or score > best[0]:
-                    best = (score, g.owner.copy(), g.trail.copy(), [(p.pid, p.pos, p.heading) for p in g.players])
-    _, owner, trail, heads = best
+                    best = (score, g.owner.copy(), [(p.pid, p.pos, list(p.trail)) for p in g.players])
+    _, owner, players = best
     n = owner.shape[0]
-    land = {0: COL["ddqn"], 1: COL["ppo"]}
-    dark = {0: DARKER["ddqn"], 1: DARKER["ppo"]}
-    light = {0: LIGHTER["ddqn"], 1: LIGHTER["ppo"]}
+    key = {0: "ddqn", 1: "ppo"}
+    hexrgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+    bright = {pid: hexrgb(COL[k]) for pid, k in key.items()}
+    dark = {pid: hexrgb(DARKER[k]) for pid, k in key.items()}
+    shine = {pid: tuple(min(255, int(v * 1.1) + 8) for v in bright[pid]) for pid in key}
+
     # crop to 15 rows centred on the action (trails and heads)
-    action = [r for r, c in np.argwhere(trail != EMPTY)] + [pos[0] for _, pos, _ in heads]
+    action = [r for _, _, tr in players for r, _ in tr] + [pos[0] for _, pos, _ in players]
     rows = min(15, n)
     r0 = int(np.clip(round(np.mean(action)) - rows // 2, 0, n - rows))
-    fig = plt.figure(figsize=(6, 6 * rows / n))
-    ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(-0.5, n - 0.5)
-    ax.set_ylim(r0 + rows - 0.5, r0 - 0.5)
-    ax.axis("off")
-    ax.add_patch(Rectangle((-0.5, -0.5), n, n, color="#3A3431"))
-    for r in range(n):
-        for c in range(n):
-            o = owner[r, c]
-            if o == EMPTY:
-                ax.add_patch(FancyBboxPatch((c - 0.36, r - 0.36), 0.72, 0.72, boxstyle="round,pad=0,rounding_size=0.08",
-                                            color="#4B4441", lw=0))
-                ax.add_patch(Rectangle((c - 0.36, r + 0.28), 0.72, 0.08, color="#2E2927", lw=0))
-            else:
-                ax.add_patch(Rectangle((c - 0.5, r - 0.5), 1, 1, color=dark[o], lw=0))
-                ax.add_patch(FancyBboxPatch((c - 0.44, r - 0.46), 0.88, 0.84, boxstyle="round,pad=0,rounding_size=0.05",
-                                            color=land[o], lw=0))
-    for r in range(n):
-        for c in range(n):
-            t = trail[r, c]
-            if t != EMPTY:  # striped trail, as in the game
-                ax.add_patch(Rectangle((c - 0.34, r - 0.34), 0.68, 0.68, facecolor=land[t], edgecolor=dark[t],
-                                       hatch="///", lw=0))
-    for pid, (r, c), _ in heads:
-        ax.add_patch(Circle((c, r + 0.06), 0.5, color="#00000040", lw=0))
-        ax.add_patch(Circle((c, r), 0.48, color=dark[pid], lw=0))
-        ax.add_patch(Circle((c - 0.1, r - 0.1), 0.2, color="#FFFFFF55", lw=0))
-    fig.savefig(OUT / "fig_board.png", dpi=300)
-    plt.close(fig)
+
+    U = 36  # pixels per client unit at 2x supersampling (a tile is 10 units)
+    img = Image.new("RGB", (n * 10 * U, rows * 10 * U), hexrgb("#3a342f"))
+    d = ImageDraw.Draw(img)
+    box = lambda c, r, off, size: (((c * 10 + off) * U, ((r - r0) * 10 + off) * U),
+                                   ((c * 10 + off + size) * U - 1, ((r - r0) * 10 + off + size) * U - 1))
+    for shadow in (True, False):
+        for r in range(r0, r0 + rows):
+            for c in range(n):
+                o = owner[r, c]
+                if o == EMPTY:
+                    d.rectangle(box(c, r, 2 if shadow else 1, 7), fill=hexrgb("#2d2926" if shadow else "#4e463f"))
+                else:
+                    d.rectangle(box(c, r, 1 if shadow else 0, 9), fill=dark[o] if shadow else bright[o])
+
+    def path(pid, pos, trail):
+        """Tile centres from the land tile the trail left from to the head."""
+        cells = list(trail)
+        if cells[-1] != pos:
+            cells.append(pos)
+        r, c = cells[0]
+        nxt = cells[1] if len(cells) > 1 else None
+        back = [(r + (r - nxt[0]), c + (c - nxt[1]))] if nxt else []
+        for cand in back + [(r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)]:
+            if 0 <= cand[0] < n and 0 <= cand[1] < n and owner[cand] == pid:
+                cells.insert(0, cand)
+                break
+        return cells
+
+    def stroke(draw, cells, off, colour):
+        pts = [((c * 10 + off) * U, ((r - r0) * 10 + off) * U) for r, c in cells]
+        w = 6 * U
+        for a, b in zip(pts, pts[1:]):  # round caps and joins, as the client's lineCap/lineJoin
+            draw.line([a, b], fill=colour, width=w)
+        for x, y in pts:
+            draw.ellipse((x - w / 2, y - w / 2, x + w / 2, y + w / 2), fill=colour)
+
+    # diagonal stripes: in the client, white lines 5 units wide every 10 units along x,
+    # running down-right, are drawn over a grey copy of the trail and multiplied in
+    H, W = img.size[1], img.size[0]
+    yy, xx = np.mgrid[0:H, 0:W] / U
+    stripe = ((xx - yy) % 10) >= 5 * np.sqrt(2)  # the part the white lines miss
+    for pid, pos, trail in players:
+        if not trail:
+            continue
+        cells = path(pid, pos, trail)
+        stroke(d, cells, 5, dark[pid])
+        mask = Image.new("L", img.size, 0)
+        stroke(ImageDraw.Draw(mask), cells, 4, 255)
+        layer = Image.new("RGB", img.size, bright[pid])
+        img.paste(layer, (0, 0), mask)
+        m = (np.asarray(mask) > 127) & stripe
+        arr = np.asarray(img).copy()
+        arr[m] = (arr[m] * (0xC7 / 255)).astype(np.uint8)
+        img = Image.fromarray(arr)
+        d = ImageDraw.Draw(img)
+
+    # heads: a darker circle 0.3 units down-right, then a shaded one 0.3 units up-left
+    for pid, (r, c), _ in players:
+        cx, cy = (c * 10 + 4.5) * U, ((r - r0) * 10 + 4.5) * U
+        R = 6 * U
+        s = 0.3 * U
+        d.ellipse((cx + s - R, cy + s - R, cx + s + R, cy + s + R), fill=dark[pid])
+        x0, y0 = int(cx - s - R), int(cy - s - R)
+        size = int(2 * R) + 2
+        gy, gx = np.mgrid[0:size, 0:size]
+        gx = gx + x0 - (cx - s - 3 * U)
+        gy = gy + y0 - (cy - s - 3 * U)
+        t = np.clip(np.hypot(gx, gy) / R, 0, 1)[..., None]
+        grad = (np.array(shine[pid]) * (1 - t) + np.array(bright[pid]) * t).astype(np.uint8)
+        circ = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(circ).ellipse((cx - s - R - x0, cy - s - R - y0, cx - s + R - x0, cy - s + R - y0), fill=255)
+        img.paste(Image.fromarray(grad, "RGB"), (x0, y0), circ)
+        d = ImageDraw.Draw(img)
+
+    out = img.resize((img.size[0] * 1800 // img.size[0], img.size[1] * 1800 // img.size[0]), Image.LANCZOS)
+    out.save(OUT / "fig_board.png", dpi=(300, 300))
 
 
 if __name__ == "__main__":

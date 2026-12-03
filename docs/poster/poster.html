@@ -6,15 +6,16 @@
 <style>
   @page { size: 22in 28in; margin: 0; }
   :root {
-    --board: #3A3431; --tile: #463F3C; --gap: #322C2A;
-    --red: #C8302E; --red-dark: #7A1C1A;
-    --green: #2C9A31; --green-dark: #1C6D21;
+    --board: #3A3431; --tile: #463F3C;
+    --card: #27221F; --card-edge: #171311;
+    --red: #C8302E; --red-dark: #7A1C1A; --red-text: #F0534A;
     --dyna: #3D8BF2; --dyna-dark: #2563B8;
     --ddqn: #F5922F; --ddqn-dark: #C46A14;
     --ppo: #35B85A; --ppo-dark: #22833D;
-    --panel-dark: #2B2624; --panel-dark-edge: #1C1817;
+    --muted: #CFC8C3;
     --round: "Arial Rounded MT Bold", "Avenir Next", sans-serif;
     --body: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+    --gap: 34px;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
@@ -28,68 +29,69 @@
       linear-gradient(var(--board) 0 9px, transparent 9px);
     background-size: 52px 52px;
   }
-  .poster { padding: 52px 70px 0; height: 100%; display: flex; flex-direction: column; gap: 40px; }
+  .poster { padding: 48px 72px 0; height: 100%; display: grid;
+    grid-template-rows: auto auto 1fr auto; row-gap: var(--gap); }
+
+  /* one grid for everything below the title, so every edge lines up */
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: var(--gap); row-gap: var(--gap); }
 
   /* header */
-  header { display: flex; align-items: center; gap: 56px; }
-  .logo {
-    font-family: var(--round); font-size: 196px; line-height: 0.9; letter-spacing: -4px;
-    color: var(--red); text-shadow: 0 14px 0 var(--red-dark);
-  }
-  .titles h1 { font-family: var(--round); font-weight: normal; font-size: 70px; line-height: 1.05; margin: 0 0 18px;
-    text-shadow: 0 6px 0 rgba(0,0,0,.35); }
-  .titles .sub { font-size: 34px; color: #E7E2DE; margin: 0 0 22px; }
-  .people { display: flex; gap: 20px; flex-wrap: wrap; }
-  .pill { font-family: var(--round); font-size: 30px; padding: 10px 24px 12px; border-radius: 10px; }
+  header { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: var(--gap); align-items: center; }
+  .logo { font-family: var(--round); font-size: 188px; line-height: 0.9; letter-spacing: -3px;
+    color: var(--red); text-shadow: 0 14px 0 var(--red-dark); }
+  .titles { grid-column: 2 / 4; }
+  .titles h1 { font-family: var(--round); font-weight: normal; font-size: 70px; line-height: 1.05; margin: 0 0 16px; }
+  .titles .sub { font-size: 32px; color: #E7E2DE; margin: 0 0 22px; }
+  .people { display: flex; gap: 20px; }
+  .pill { font-family: var(--round); font-size: 29px; padding: 10px 24px 12px; border-radius: 10px; }
   .pill.dyna { background: var(--dyna); box-shadow: 0 7px 0 var(--dyna-dark); }
   .pill.ddqn { background: var(--ddqn); box-shadow: 0 7px 0 var(--ddqn-dark); }
   .pill.ppo { background: var(--ppo); box-shadow: 0 7px 0 var(--ppo-dark); }
-  .course { font-size: 24px; color: #CFC8C3; margin-top: 18px; }
+  .course { font-size: 24px; color: var(--muted); margin-top: 20px; }
 
-  /* key numbers strip */
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 34px; }
-  .stat { background: var(--green); box-shadow: 0 10px 0 var(--green-dark);
-    border-radius: 8px; padding: 18px 26px 20px; }
-  .stat b { display: block; font-family: var(--round); font-weight: normal; font-size: 56px; line-height: 1; margin-bottom: 6px; }
-  .stat span { font-size: 25px; line-height: 1.25; display: block; }
-
-  /* main grid */
-  .grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 40px; min-height: 0; }
-  .col { display: flex; flex-direction: column; gap: 40px; min-height: 0; }
-  .panel { background: var(--green); box-shadow: 0 10px 0 var(--green-dark);
-    border-radius: 8px; padding: 26px 32px 28px; }
-  .panel.dark { background: var(--panel-dark); box-shadow: 0 10px 0 var(--panel-dark-edge); }
-  h2 { font-family: var(--round); font-weight: normal; font-size: 44px; line-height: 1.05; margin: 0 0 14px; }
-  .panel.dark h2 { color: #fff; }
-  p, li { font-size: 25px; line-height: 1.33; margin: 0 0 12px; }
+  /* cards */
+  .card { background: var(--card); box-shadow: 0 10px 0 var(--card-edge); border-radius: 10px;
+    padding: 26px 34px 28px; display: flex; flex-direction: column; }
+  h2 { font-family: var(--round); font-weight: normal; font-size: 44px; line-height: 1.05; margin: 0 0 18px;
+    display: flex; align-items: center; gap: 18px; }
+  h2::before { content: ""; width: 30px; height: 30px; flex: none; border-radius: 6px;
+    background: var(--red); box-shadow: 0 5px 0 var(--red-dark); }
+  p, li { font-size: 25px; line-height: 1.34; margin: 0 0 12px; }
   ul { margin: 0; padding-left: 30px; }
-  li { margin-bottom: 8px; }
-  li::marker { color: rgba(255,255,255,.75); }
+  li { margin-bottom: 10px; }
+  li::marker { color: var(--red-text); }
   .k { font-family: var(--round); font-weight: normal; }
   img { display: block; width: 100%; }
-  .caption { font-size: 22px; color: #D9D3CF; line-height: 1.3; margin: 10px 0 0; }
+  .caption { font-size: 22px; color: var(--muted); line-height: 1.32; margin: 12px 0 0; }
+  .push { margin-top: auto; }
 
-  .algo { border-radius: 8px; padding: 20px 26px 22px; margin-bottom: 26px; }
-  .algo:last-child { margin-bottom: 0; }
-  .algo h3 { font-family: var(--round); font-weight: normal; font-size: 34px; margin: 0 0 6px; display: flex; justify-content: space-between; align-items: baseline; }
+  /* key numbers */
+  .stat { flex-direction: row; align-items: center; gap: 26px; padding: 24px 32px 26px; }
+  .stat b { font-family: var(--round); font-weight: normal; font-size: 76px; line-height: 1; color: var(--red-text); flex: none; }
+  .stat span { font-size: 25px; line-height: 1.3; }
+
+  /* algorithm cards keep their player colours */
+  .algo { border-radius: 10px; padding: 20px 26px 22px; }
+  .algo + .algo { margin-top: 24px; }
+  .algo h3 { font-family: var(--round); font-weight: normal; font-size: 34px; margin: 0 0 6px;
+    display: flex; justify-content: space-between; align-items: baseline; }
   .algo h3 small { font-family: var(--body); font-size: 22px; font-weight: 600; opacity: .9; }
   .algo p { font-size: 23px; margin: 0; }
   .algo.dyna { background: var(--dyna); box-shadow: 0 8px 0 var(--dyna-dark); }
   .algo.ddqn { background: var(--ddqn); box-shadow: 0 8px 0 var(--ddqn-dark); }
   .algo.ppo { background: var(--ppo); box-shadow: 0 8px 0 var(--ppo-dark); }
 
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 23px; }
-  th, td { padding: 7px 6px; text-align: center; border-bottom: 2px solid rgba(255,255,255,.12); }
-  th { font-family: var(--round); font-weight: normal; color: #D9D3CF; font-size: 21px; }
-  td:first-child, th:first-child { text-align: left; }
-  .dot { display: inline-block; width: 18px; height: 18px; border-radius: 4px; margin-right: 10px; vertical-align: -1px; }
-
-  .cycle { display: flex; align-items: center; justify-content: center; gap: 12px; font-family: var(--round); font-size: 26px; margin: 6px 0 12px; flex-wrap: wrap; }
+  .cycle { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap;
+    font-family: var(--round); font-size: 26px; margin: 14px 0 6px; }
   .cycle .t { padding: 6px 14px 8px; border-radius: 8px; }
-  .cycle .arrow { color: #D9D3CF; font-size: 24px; }
+  .cycle .t.dyna { background: var(--dyna); box-shadow: 0 5px 0 var(--dyna-dark); }
+  .cycle .t.ddqn { background: var(--ddqn); box-shadow: 0 5px 0 var(--ddqn-dark); }
+  .cycle .t.ppo { background: var(--ppo); box-shadow: 0 5px 0 var(--ppo-dark); }
+  .cycle .w { color: var(--muted); font-size: 24px; }
 
-  .wide { display: grid; grid-template-columns: 2fr 1fr; gap: 40px; }
-  footer { display: flex; justify-content: space-between; align-items: center; font-size: 22px; color: #CFC8C3; padding: 4px 4px 40px; }
+  .span2 { grid-column: span 2; }
+  .center { justify-content: center; }
+  footer { display: flex; justify-content: space-between; align-items: center; font-size: 22px; color: var(--muted); padding: 0 4px 30px; }
   footer .k { color: #fff; }
 </style>
 </head>
@@ -97,7 +99,7 @@
 <div class="poster">
 
   <header>
-    <div class="logo">splixRL</div>
+    <div class="logo">SplixRL</div>
     <div class="titles">
       <h1>Who wins at Splix?<br>Dyna vs Double DQN vs PPO</h1>
       <p class="sub">Three reinforcement-learning algorithms, one territory game, identical opponents, settings and seeds.</p>
@@ -106,90 +108,79 @@
         <span class="pill ddqn">Akul Aggarwal · Double DQN</span>
         <span class="pill ppo">Sai Dhanasiri · PPO</span>
       </div>
-      <div class="course">CS 4180/5180 Reinforcement Learning · Final project</div>
+      <div class="course">CS 4180/5180 Reinforcement Learning · Final project · 3 algorithms × 3 seeds × 200,000 training steps</div>
     </div>
   </header>
 
-  <section class="stats">
-    <div class="stat"><b>3 × 3</b><span>algorithms × seeds, 200,000 training steps each, same settings</span></div>
-    <div class="stat"><b>0.53</b><span>win rate of all three vs the chaser bot (the loop bot manages 0.08)</span></div>
-    <div class="stat"><b>0.89</b><span>Double DQN vs the loop bot: the most consistent learner</span></div>
-    <div class="stat"><b>Cycle</b><span>head to head: each algorithm beats one rival and loses to the other</span></div>
-  </section>
-
   <section class="grid">
-    <div class="col">
-      <div class="panel dark">
-        <h2>The game</h2>
-        <img src="fig_board.png" alt="A Splix board from a real game between the Double DQN agent (orange) and the PPO agent (green)">
-        <p class="caption">A real moment: our Double DQN agent (orange) runs a striped trail straight through our PPO agent's land (green).</p>
-        <p style="margin-top:14px">Off your land you leave a <span class="k">trail</span>; get home and everything it encloses is yours. Cross anyone's trail and its owner dies. Bigger loops pay more, and leave you exposed for longer.</p>
-      </div>
-      <div class="panel">
-        <h2>The setup</h2>
-        <ul>
-          <li><span class="k">State:</span> a 15 × 15 view around the agent (land, trails, heads, walls) + 11 numbers such as trail length and distance home.</li>
-          <li><span class="k">Actions:</span> straight, turn left, turn right.</li>
-          <li><span class="k">Reward:</span> +0.1 per tile captured, +3 per kill, −3 for dying, −0.1 per tile lost.</li>
-          <li><span class="k">Fair fight:</span> our own simulator (rules checked against the open-source server), 20 × 20 board, fixed bots <span class="k">random_safe</span>, <span class="k">loop</span>, <span class="k">chaser</span>; same settings, seeds and test games for everyone.</li>
-        </ul>
-      </div>
-    </div>
-
-    <div class="col">
-      <div class="panel">
-        <h2>The players</h2>
-        <div class="algo dyna"><h3>Dyna <small>Ahaan</small></h3><p>Learns a model of the game, then practises in imagination: a Double DQN learner plus a learned world model, with 3 imagined updates per real one.</p></div>
-        <div class="algo ddqn"><h3>Double DQN <small>Akul</small></h3><p>Learns how good each move is from replayed experience. One network picks the next move, a slower copy scores it, which stops overestimation.</p></div>
-        <div class="algo ppo"><h3>PPO <small>Sai</small></h3><p>Learns the policy directly from batches of 8 parallel games, with a clipped update so no single step changes it too much.</p></div>
-      </div>
-      <div class="panel dark">
-        <h2>Results vs the bots</h2>
-        <img src="fig_bars.png" alt="Win rates of Dyna, Double DQN, PPO and the loop bot against each bot">
-
-        <p class="caption">Same 100 games per opponent, mean ± std over 3 seeds. All three crush the bots and tie against the chaser; Double DQN and PPO are steady, Dyna the most erratic.</p>
-      </div>
-    </div>
-
-    <div class="col">
-      <div class="panel dark">
-        <h2>Head to head</h2>
-        <img src="fig_h2h.png" alt="Share of head-to-head games won by each algorithm against each other">
-        <div class="cycle">
-          <span class="t" style="background:var(--ddqn)">Double DQN</span><span class="arrow">beats</span>
-          <span class="t" style="background:var(--dyna)">Dyna</span><span class="arrow">edges</span>
-          <span class="t" style="background:var(--ppo)">PPO</span><span class="arrow">beats</span>
-          <span class="t" style="background:var(--ddqn)">DDQN</span>
-        </div>
-        <p class="caption">Frozen agents, 1 v 1, 360 games per pair. A cycle, not a ranking: that's why the bot table is the comparison.</p>
-      </div>
-      <div class="panel">
-        <h2>Problems we found</h2>
-        <ul>
-          <li><span class="k">The turtle:</span> circling at home beat the loop bot 48/50 → fixed the bots.</li>
-          <li><span class="k">Reward collapse:</span> risky giant loops → charge for land lost.</li>
-          <li><span class="k">Kill farming:</span> camping for kills → raiders back off.</li>
-          <li><span class="k">Planning hurts Dyna:</span> without imagined updates, 0.68 vs 0.48 win rate against loop.</li>
-          <li><span class="k">Real-server lag:</span> late turns hit walls → turn one tile early.</li>
-        </ul>
-      </div>
-    </div>
+    <div class="card stat"><b>0.53</b><span>all three algorithms against the chaser bot, which the loop bot beats only 8% of the time</span></div>
+    <div class="card stat"><b>0.89</b><span>Double DQN against the loop bot: the most consistent learner across seeds</span></div>
+    <div class="card stat"><b style="font-size:62px">Cycle</b><span>head to head, each algorithm beats one rival and loses to the other</span></div>
   </section>
 
-  <section class="wide">
-    <div class="panel dark">
+  <section class="grid" style="grid-template-rows: auto auto 1fr;">
+    <!-- row 1 -->
+    <div class="card">
+      <h2>The game</h2>
+      <img src="fig_board.png" alt="A Splix board from a real game between the Double DQN agent (orange) and the PPO agent (green)">
+      <p class="caption">A real moment: our Double DQN agent (orange) runs its trail straight through our PPO agent's land (green).</p>
+      <p class="push" style="margin-top:18px">Off your land you leave a <span class="k">trail</span>; get home and everything it encloses is yours. Cross anyone's trail and its owner dies. Bigger loops pay more, and leave you exposed for longer.</p>
+    </div>
+    <div class="card">
+      <h2>The players</h2>
+      <div class="algo dyna"><h3>Dyna <small>Ahaan</small></h3><p>Learns a model of the game, then practises in imagination: a Double DQN learner plus a learned world model, with 3 imagined updates per real one.</p></div>
+      <div class="algo ddqn"><h3>Double DQN <small>Akul</small></h3><p>Learns how good each move is from replayed experience. One network picks the next move, a slower copy scores it, which stops overestimation.</p></div>
+      <div class="algo ppo"><h3>PPO <small>Sai</small></h3><p>Learns the policy directly from batches of 8 parallel games, with a clipped update so no single step changes it too much.</p></div>
+    </div>
+    <div class="card">
+      <h2>Head to head</h2>
+      <img src="fig_h2h.png" alt="Share of head-to-head games won by each algorithm against each other">
+      <div class="cycle">
+        <span class="t ddqn">Double DQN</span><span class="w">beats</span><span class="t dyna">Dyna</span><span class="w">edges</span><span class="t ppo">PPO</span><span class="w">beats</span><span class="t ddqn">Double DQN</span>
+      </div>
+      <p class="caption push">Frozen agents, 1 v 1, 360 games per pair. A cycle, not a ranking, which is why the bot results are the comparison.</p>
+    </div>
+
+    <!-- row 2 -->
+    <div class="card">
+      <h2>The setup</h2>
+      <ul>
+        <li><span class="k">State:</span> a 15 × 15 view around the agent (land, trails, heads, walls) + 11 numbers such as trail length and distance home.</li>
+        <li><span class="k">Actions:</span> straight, turn left, turn right.</li>
+        <li><span class="k">Reward:</span> +0.1 per tile captured, +3 per kill, −3 for dying, −0.1 per tile lost.</li>
+        <li><span class="k">Fair fight:</span> our own simulator (rules checked against the open-source server), 20 × 20 board, fixed bots <span class="k">random_safe</span>, <span class="k">loop</span>, <span class="k">chaser</span>; same settings, seeds and test games for everyone.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Results vs the bots</h2>
+      <img src="fig_bars.png" alt="Win rates of Dyna, Double DQN, PPO and the loop bot against each bot">
+      <p class="caption push">Same 100 games per opponent, mean ± std over 3 seeds. All three crush the bots and tie against the chaser; Double DQN and PPO are steady, Dyna the most erratic.</p>
+    </div>
+    <div class="card">
+      <h2>Problems we found</h2>
+      <ul>
+        <li><span class="k">The turtle:</span> circling at home beat the loop bot 48/50 → fixed the bots.</li>
+        <li><span class="k">Reward collapse:</span> risky giant loops → charge for land lost.</li>
+        <li><span class="k">Kill farming:</span> camping for kills → raiders back off.</li>
+        <li><span class="k">Planning hurts Dyna:</span> without imagined updates, 0.68 vs 0.48 win rate against loop.</li>
+        <li><span class="k">Real-server lag:</span> late turns hit walls → turn one tile early.</li>
+      </ul>
+    </div>
+
+    <!-- row 3 -->
+    <div class="card span2">
       <h2>How they learned</h2>
       <img src="fig_curves.png" alt="Learning curves of the three algorithms against each bot">
-      <p class="caption"><span class="k" style="color:var(--dyna)">Dyna</span> and <span class="k" style="color:var(--ddqn)">Double DQN</span> learn fastest (peak around 40–80k steps), then slide back. <span class="k" style="color:var(--ppo)">PPO</span> starts slowest but keeps improving and is best by 200k. 20 test games every 10,000 steps; shading = spread over 3 seeds.</p>
+      <p class="caption push"><span class="k" style="color:var(--dyna)">Dyna</span> and <span class="k" style="color:var(--ddqn)">Double DQN</span> learn fastest (peak around 40–80k steps), then slide back. <span class="k" style="color:var(--ppo)">PPO</span> starts slowest but keeps improving and is best by 200k. 20 test games every 10,000 steps; shading = spread over 3 seeds.</p>
     </div>
-      <div class="panel" style="display:flex;flex-direction:column;justify-content:center">
-        <h2>Takeaways</h2>
-        <ul>
-          <li>All three learn Splix well; Double DQN and PPO are the steadiest.</li>
-          <li>A learned model only helps where it's accurate.</li>
-          <li>Fixed opponents, not head-to-head play, make a fair comparison.</li>
-        </ul>
-      </div>
+    <div class="card center">
+      <h2>Takeaways</h2>
+      <ul>
+        <li>All three learn Splix well; Double DQN and PPO are the steadiest.</li>
+        <li>A learned model only helps where it's accurate: planning made Dyna less stable.</li>
+        <li>Fixed opponents, not head-to-head play, make a fair comparison.</li>
+      </ul>
+    </div>
   </section>
 
   <footer>
