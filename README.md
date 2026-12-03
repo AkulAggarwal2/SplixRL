@@ -7,7 +7,8 @@ Akul Aggarwal, Sai Dhanasiri, Ahaan Kallat).
 * **Fixed opponents** (`splixrl/opponents/`): random, random-safe, LoopBot, ChaserBot, and any saved agent frozen as an opponent.
 * **Shared evaluation** (`splixrl/evaluation.py`): same opponents, same seeds, same metrics for every algorithm.
 * **Dyna** (Ahaan, `splixrl/agents/dyna.py`): Double-DQN learner plus a learned world model that generates imagined transitions.
-* **Double DQN** (Akul, `splixrl/agents/ddqn.py`) and **PPO** (Sai, `splixrl/agents/ppo.py`): interface stubs to fill in.
+* **Double DQN** (Akul, `splixrl/agents/ddqn.py`) and **PPO** (Sai, `splixrl/agents/ppo.py`).
+* **Final comparison** (`splixrl/compare.py`): all three on the same games, and against each other. Results [below](#final-comparison-round-0).
 * Manual play, live/GIF viewer, learning-curve plots.
 * **Real game** (`splixrl/live.py`): agents and bots play on the official Splix server, run locally.
 
@@ -35,7 +36,7 @@ Our rules follow the open-source Splix game server
 Everything happens on a square grid, and all players move at once each step.
 
 * Each player starts with a 5×5 square. Actions are relative: **straight, left, right**. Reversing is impossible.
-* Off your own land you leave a **trail**. Returning to your land captures the trail plus everything it encloses, including other players' land.
+* Off your own land you leave a **trail**. Returning to your land captures the trail plus everything it encloses, including other players' land, except regions with another player standing in them (as on the server: surrounding someone's land takes none of it while they're inside; a line through it takes the pieces they aren't in).
 * **Leaving the board** kills you.
 * **Running into any trail kills that trail's owner.** That's you if it's your own trail; if it's someone else's, they die and you get the kill.
 * **Head-on collision** (two heads in the same cell, or swapping cells): a player standing on its own land survives, everyone else there dies.
@@ -143,7 +144,49 @@ python -m splixrl.train_dyna --run-dir runs/round1/dyna/seed0 --opponents $POOL
 python -m splixrl.evaluate --actors runs/round1/*/seed0/agent.pt --opponents $POOL --pivot win_rate
 ```
 
-### Round 0 results so far (Dyna, 20×20, 1 opponent, 50 games per opponent, best checkpoint by evaluation)
+## Final comparison (Round 0)
+
+All three algorithms trained with the same settings (`splixrl/experiment.py`: 20×20 board, 1 opponent drawn from `random_safe loop chaser`, 500 steps, reward v2, 200k env steps) and seeds 0, 1, 2. Full tables: [`results/round0_final.md`](results/round0_final.md).
+
+**Against the bots** (each algorithm's best checkpoint per seed, the same 100 games per opponent, mean ± std over seeds):
+
+| | vs random_safe | vs loop | vs chaser |
+|---|---|---|---|
+| Dyna | **0.97** ± 0.00 | 0.74 ± 0.23 | 0.53 ± 0.23 |
+| Double DQN | 0.95 ± 0.01 | **0.89** ± 0.05 | 0.52 ± 0.02 |
+| PPO | 0.90 ± 0.03 | 0.87 ± 0.04 | 0.53 ± 0.10 |
+| loop bot (baseline) | 0.90 | 0.50 | 0.08 |
+
+All three beat the bots and tie against the chaser. Double DQN and PPO are consistent across seeds; Dyna has the best single seed and the worst (seed 2: 0.42 vs loop, 0.21 vs chaser). Its planning from an imperfect world model is the likely cause (see the ablation below).
+
+**Learning curves** (`plots/round0_all_win_rate.png`): Dyna and Double DQN learn fastest (peak around 40–80k steps) and then slide back, Dyna most against the chaser. PPO learns slowly but keeps improving and is best at 200k. The table above uses each run's best checkpoint, chosen on noisy 20-game training evaluations, so it flatters the early peakers a little.
+
+**Against each other** (frozen agents, every pair both ways round, all 3 × 3 seed pairs, 360 games per pair; `plots/round0_head_to_head.png`). Share of games the row algorithm wins:
+
+| | vs Dyna | vs Double DQN | vs PPO |
+|---|---|---|---|
+| Dyna | – | 0.40 | 0.53 |
+| Double DQN | 0.60 | – | 0.42 |
+| PPO | 0.47 | 0.58 | – |
+
+A cycle, not a ranking: Double DQN beats Dyna, PPO beats Double DQN, Dyna edges PPO. Head-to-head results say what exploits what (Misha's point), so the bot table is the comparison.
+
+Reproduce (checkpoints are in `runs/`, which git ignores):
+
+```bash
+for a in random_safe loop runs/round0_reward2/dyna/seed{0,1,2}/best.pt runs/round0/ddqn/seed{0,1,2}/best.pt runs/round0/ppo/seed{0,1,2}/best.pt; do
+  python -m splixrl.evaluate --actors $a --opponents random_safe loop chaser --episodes 100 \
+      --summary-out results/round0_final/$(echo $a | tr / _ | sed 's/_best.pt//').csv
+done
+# head to head: each algorithm's 3 checkpoints against the other's, frozen (both ways round)
+python -m splixrl.evaluate --actors runs/round0/ddqn/seed*/best.pt --opponents frozen:runs/round0/ppo/seed{0,1,2}/best.pt \
+    --episodes 20 --seed 30000 --out results/round0_final/h2h/ddqn_vs_ppo_games.csv
+python -m splixrl.compare     # tables (results/round0_final.md) and figures (plots/round0_final_bars.png, round0_head_to_head.png)
+python -m splixrl.plot --run "Dyna=runs/round0_reward2/dyna/seed*" --run "Double DQN=runs/round0/ddqn/seed*" \
+    --run "PPO=runs/round0/ppo/seed*" --metric win_rate --out plots/round0_all_win_rate.png
+```
+
+### Earlier Dyna results (50 games per opponent, best checkpoint by evaluation)
 
 | actor | vs random_safe | vs loop | vs chaser |
 |---|---|---|---|
@@ -264,13 +307,15 @@ python -m splixrl.train_dyna --run-dir runs/exp2/dyna/seed0 --seed 0 --options -
 
 For Double DQN and PPO, see the "Experiment 2" notes in `splixrl/agents/ddqn.py` / `ppo.py`. Use `make_options_env(gamma, **env_kwargs)` and bootstrap with `info["option_disc"]` (γ^k) instead of γ. Save `"options": {...}` in the checkpoint, and every tool then plays the agent plan by plan.
 
-## Adding Double DQN / PPO
+## Training each algorithm (Round 0)
 
-See the docstrings in `splixrl/agents/ddqn.py` and `ppo.py`. In short:
+```bash
+python -m splixrl.train_dyna --run-dir runs/round0_reward2/dyna/seed0 --seed 0 --steps 200000 --reward-preset v2
+python -m splixrl.train_ddqn --run-dir runs/round0/ddqn/seed0 --seed 0
+python -m splixrl.train_ppo  --run-dir runs/round0/ppo/seed0 --seed 0
+```
 
-* Subclass `Agent` with `act(obs, deterministic)`, `save(path)` and `load(path)`. Save a dict that includes `"algo"` and `"obs_config"`; then `load_agent`, `frozen:<path>`, evaluate and watch all work.
-* Train on `SplixEnv(**env_kwargs)` with the same settings as Dyna (see `runs/.../config.json`).
-* Call `TrainingEvaluator(run_dir, env_kwargs, DEFAULT_POOL, episodes)(agent, step)` periodically, so `eval.csv` plots next to the others.
+DDQN and PPO take the Round 0 settings from `splixrl/experiment.py` by default. Every agent saves a checkpoint with `"algo"` and `"obs_config"`, so `load_agent`, `frozen:<path>` opponents, `evaluate` and `watch` work with any of them. Adding another algorithm: see [docs/TEAM_SETUP.md](docs/TEAM_SETUP.md).
 
 ## Dyna details
 
@@ -292,11 +337,17 @@ splixrl/env.py           Gymnasium env (SplixRL-v0)
 splixrl/obs.py           observations from any player's seat
 splixrl/rewards.py       RewardConfig
 splixrl/opponents/       bots, frozen agents, spec parsing
-splixrl/agents/          Agent interface, Dyna, DDQN/PPO stubs, load_agent
+splixrl/agents/          Agent interface, Dyna, Double DQN, PPO, load_agent
+splixrl/experiment.py    the Round 0 settings every algorithm uses
 splixrl/evaluation.py    evaluate, summarize, TrainingEvaluator
-splixrl/train_dyna.py    Dyna training CLI
+splixrl/train_dyna.py    Dyna training CLI (also the options agent)
+splixrl/train_ddqn.py    Double DQN training CLI
+splixrl/train_ppo.py     PPO training CLI
 splixrl/evaluate.py      results table / cross-play CLI
+splixrl/compare.py       final comparison tables and figures
 splixrl/plot.py          learning curves
+splixrl/options.py       the options (plan) agent and its rules
+splixrl/benchmark.py     real-scale test (300×300, 12 opponents)
 splixrl/live.py          client for the real Splix server
 splixrl/watch.py, play.py, viewer.py, render.py
 tests/
