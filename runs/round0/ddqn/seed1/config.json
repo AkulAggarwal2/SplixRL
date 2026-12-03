@@ -1,0 +1,58 @@
+{
+  "algo": "ddqn",
+  "seed": 1,
+  "steps": 200000,
+  "env": {
+    "size": 20,
+    "opponents": [
+      "random_safe",
+      "loop",
+      "chaser"
+    ],
+    "n_opponents": 1,
+    "max_steps": 500,
+    "spawn_radius": 2,
+    "obs_mode": "local",
+    "view_radius": 7,
+    "lag_prob": 0.0,
+    "reward": {
+      "capture_per_cell": 0.1,
+      "lost_per_cell": 0.1,
+      "kill": 3.0,
+      "death": -3.0,
+      "death_per_cell": 0.1,
+      "win": 0.0,
+      "rank_bonus": 0.0,
+      "step": 0.0,
+      "turn_cost": 0.0,
+      "pause_cost": 0.0,
+      "pause_free_radius": 0,
+      "shaping": 0.0,
+      "gamma": 0.99
+    }
+  },
+  "ddqn": {
+    "gamma": 0.99,
+    "lr": 0.00025,
+    "batch_size": 64,
+    "buffer_size": 50000,
+    "learning_starts": 2000,
+    "train_freq": 4,
+    "target_update": 1000,
+    "eps_start": 1.0,
+    "eps_end": 0.05,
+    "eps_fraction": 0.3,
+    "grad_clip": 10.0,
+    "hidden": 256,
+    "n_actions": 3
+  },
+  "eval": {
+    "opponents": [
+      "random_safe",
+      "loop",
+      "chaser"
+    ],
+    "episodes": 20,
+    "every": 10000
+  }
+}
