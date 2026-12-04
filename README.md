@@ -169,7 +169,7 @@ All three beat the bots and tie against the chaser. Double DQN and PPO are consi
 | Double DQN | 0.60 | – | 0.42 |
 | PPO | 0.47 | 0.58 | – |
 
-A cycle, not a ranking: Double DQN beats Dyna, PPO beats Double DQN, Dyna edges PPO. Head-to-head results say what exploits what (Misha's point), so the bot table is the comparison.
+Not a ranking: PPO beats Double DQN (0.58) and Double DQN beats Dyna (0.60), but Dyna and PPO are within noise of each other (0.53, margin ±0.05 for 360 games), so PPO does not beat Dyna. Head-to-head results say what exploits what (Misha's point), so the bot table is the comparison.
 
 Reproduce (checkpoints are in `runs/`, which git ignores):
 
@@ -182,6 +182,8 @@ done
 python -m splixrl.evaluate --actors runs/round0/ddqn/seed*/best.pt --opponents frozen:runs/round0/ppo/seed{0,1,2}/best.pt \
     --episodes 20 --seed 30000 --out results/round0_final/h2h/ddqn_vs_ppo_games.csv
 python -m splixrl.compare     # tables (results/round0_final.md) and figures (plots/round0_final_bars.png, round0_head_to_head.png)
+python -m splixrl.behavior    # how the agents play in won and lost games (results/behavior/summary.md), and how many
+                              # test states never appeared in 200k steps of play (results/behavior/states.md)
 python -m splixrl.plot --run "Dyna=runs/round0_reward2/dyna/seed*" --run "Double DQN=runs/round0/ddqn/seed*" \
     --run "PPO=runs/round0/ppo/seed*" --metric win_rate --out plots/round0_all_win_rate.png
 ```

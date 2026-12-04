@@ -18,7 +18,7 @@ Per seed (win rate vs random_safe / loop / chaser):
 
 ## Head to head (frozen agents against each other)
 
-Every pair plays both ways round (each algorithm as the acting agent against the other frozen): all 3 × 3 seed pairs, 20 games each way, seeds 30000+, so 360 games per pair. Score = share of those games the row algorithm wins (a win: the opponent dies, or the row agent holds more land when time runs out). Both seats count equally (the acting seat won 50% of all games, so there is no seat advantage to speak of). The result is a cycle, not a ranking: each algorithm beats one of the others and loses to the other.
+Every pair plays both ways round (each algorithm as the acting agent against the other frozen): all 3 × 3 seed pairs, 20 games each way, seeds 30000+, so 360 games per pair. Score = share of those games the row algorithm wins (a win: the opponent dies, or the row agent holds more land when time runs out). Both seats count equally (the acting seat won 50% of all games, so there is no seat advantage to speak of). Double DQN beats Dyna (0.60); PPO beats Double DQN (0.58); Dyna and PPO are within noise of each other (0.53, margin ±0.05). No algorithm beats both others, so head-to-head play gives no ranking.
 
 | row vs column | Dyna | Double DQN | PPO |
 |---|---|---|---|
