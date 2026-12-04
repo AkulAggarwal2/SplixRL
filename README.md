@@ -24,6 +24,7 @@ pytest            # rules, env, bots, save/load
 
 ```bash
 python -m splixrl.play                                   # you vs LoopBot (arrows/WASD)
+python -m splixrl.web_play                               # same in the browser at localhost:8000, against our agents or the bots
 python -m splixrl.play --opponents chaser --n-opponents 2
 python -m splixrl.watch --actor loop --opponents chaser  # watch two bots
 python -m splixrl.watch --actor runs/round0/dyna/seed0/agent.pt --opponents chaser --gif dyna.gif
