@@ -7,10 +7,15 @@ window onto the poster, picture right to the paper's edge, with nothing else pri
 no labels, no lines. Only the last column and the last row run past the poster's edge,
 and that part is left blank to cut off.
 
+Sheet 1 starts exactly at the poster's top left corner, the rest of the left column starts
+at the poster's left edge, and the rest of the top row at its top edge, so the only blank
+space is past the poster's right and bottom edges, on the last column and row.
+
 Most printers leave a blank strip of up to about 0.3 in around the page. Neighbouring
-windows therefore overlap: each sheet starts MARGIN + OVERLAP before the previous one ends,
-so even with MARGIN of every edge unprinted, the printed parts still overlap by OVERLAP and
-the same picture shows on both sides of each join to line them up by.
+windows therefore overlap: each sheet starts 2 * MARGIN + OVERLAP before the previous one's
+paper ends, so even with MARGIN of every edge unprinted, the printed parts still overlap by
+OVERLAP and the same picture shows on both sides of each join to line them up by. On the
+poster's outer edges such a printer drops that strip of the dark background.
 
 Sheets are in reading order (page 1 is the top left, page 3 the top right, page 9 the
 bottom right). Lay them down in that order, each on top of the ones before. Cut only the
@@ -54,9 +59,9 @@ def render_poster(out: Path) -> Image.Image:
 
 
 def sheet(poster: Image.Image, r: int, c: int) -> Image.Image:
-    """The page-sized window onto the poster for row r, column c. The first sheet starts MARGIN
-    before the poster, so its printed part starts right at the poster's top left corner."""
-    x, y = -MARGIN + c * STEP_X, -MARGIN + r * STEP_Y
+    """The page-sized window onto the poster for row r, column c. Sheet 1's top left corner is
+    the poster's top left corner."""
+    x, y = c * STEP_X, r * STEP_Y
     page = Image.new("RGB", (px(PAGE_W), px(PAGE_H)), "white")
     page.paste(poster, (-px(x), -px(y)))  # PIL clips whatever falls outside the page
     return page
@@ -64,8 +69,8 @@ def sheet(poster: Image.Image, r: int, c: int) -> Image.Image:
 
 def main() -> None:
     # the last sheets' printed parts must reach the poster's far edges
-    assert -MARGIN + (COLS - 1) * STEP_X + PAGE_W - MARGIN >= POSTER_W
-    assert -MARGIN + (ROWS - 1) * STEP_Y + PAGE_H - MARGIN >= POSTER_H
+    assert (COLS - 1) * STEP_X + PAGE_W - MARGIN >= POSTER_W
+    assert (ROWS - 1) * STEP_Y + PAGE_H - MARGIN >= POSTER_H
     with tempfile.TemporaryDirectory() as tmp:
         poster = render_poster(Path(tmp) / "poster300.png")
     pages = [sheet(poster, r, c) for r in range(ROWS) for c in range(COLS)]
