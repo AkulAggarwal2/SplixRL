@@ -4,15 +4,20 @@
 
 It renders poster.html at 300 dpi with Chrome, then gives each sheet one ninth of the
 poster (7.33 x 9.33 in) plus a 0.3 in strip of the next sheet's picture on its right and
-bottom sides wherever another sheet joins. The next sheet is laid over that strip, so a
-slightly uneven cut never leaves a gap. Each sheet has:
+bottom wherever another sheet joins.
 
-* the picture itself as the cut line (cut off the white border; the picture starts and
-  ends exactly where the piece does, except for the overlap strips),
-* a dashed line where its piece ends and the overlap strip starts (the next sheet's edge
-  goes on this line),
-* a label with its row and column, a map of the 3 x 3 layout with this sheet filled in,
-  and a 1 inch bar to check it printed at actual size.
+The sheets are laid down in number order, each on top of the ones before, so only the
+edges that lie on top of another sheet are cut: a sheet's top edge if there is a sheet
+above it, and its left edge if there is a sheet to its left. That is 12 straight cuts in
+all, and sheet 1 needs none. Every other edge is left as printed. Its white margin is
+either covered by the next sheet or, on the outside of the poster, forms an even white
+frame (FRAME inches wide on every side).
+
+So nothing printed shows on the finished poster, each sheet's label (its number, what to
+cut, where it goes, a map of the layout and a 1 inch bar to check the print scale) is in a
+margin that is covered (the bottom margin, for the first two rows) or cut off (the top
+margin, for the last row). A dashed line on each strip shows where the next sheet's cut
+edge goes.
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ POSTER_W, POSTER_H = 22, 28  # inches
 COLS, ROWS = 3, 3
 OVERLAP = 0.3  # inches of the neighbouring piece printed on the right and bottom
 PAGE_W, PAGE_H = 8.5, 11
-LEFT, TOP = 0.45, 0.85  # where each sheet's own piece starts on the paper
+FRAME = 0.35  # white margin left on the outside edges of the poster, the same on every side
 FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"
 BOLD = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 
@@ -66,41 +71,49 @@ def sheet(poster: Image.Image, r: int, c: int) -> Image.Image:
     right = OVERLAP if c < COLS - 1 else 0
     below = OVERLAP if r < ROWS - 1 else 0
     box = (px(c * tw), px(r * th), px((c + 1) * tw + right), px((r + 1) * th + below))
+    # outside edges of the poster sit FRAME from the paper's edge; the last column and row are pushed to the far side
+    left = FRAME if c < COLS - 1 else PAGE_W - FRAME - tw
+    top = FRAME if r < ROWS - 1 else PAGE_H - FRAME - th
     page = Image.new("RGB", (px(PAGE_W), px(PAGE_H)), "white")
-    page.paste(poster.crop(box), (px(LEFT), px(TOP)))
+    page.paste(poster.crop(box), (px(left), px(top)))
     d = ImageDraw.Draw(page)
-    ink = (0, 0, 0)
-    x0, y0 = px(LEFT), px(TOP)
-    x1, y1 = px(LEFT + tw), px(TOP + th)  # this sheet's own piece
+    ink, grey = (0, 0, 0), (60, 60, 60)
+    x0, y0 = px(left), px(top)
+    x1, y1 = px(left + tw), px(top + th)  # this sheet's own piece
 
-    # where its own piece ends and the overlap strip starts
+    # where its own piece ends and the overlap strip starts: the next sheet's cut edge goes here
     if right:
         dashed(d, (x1, y0), (x1, y1 + px(below)), (255, 255, 255))
     if below:
         dashed(d, (x0, y1), (x1 + px(right), y1), (255, 255, 255))
 
-    # label, map and 1 inch bar in the top margin
+    # the label goes where it never shows: the bottom margin is covered by the next row,
+    # and the last row's top margin is cut off
     n = r * COLS + c + 1
-    big, small = ImageFont.truetype(BOLD, 44), ImageFont.truetype(FONT, 38)
-    d.text((x0, px(0.22)), f"SplixRL poster   sheet {n} of {COLS * ROWS}   row {r + 1}, column {c + 1}", font=big, fill=ink)
-    strip = [side for side, keep in (("right", right), ("bottom", below)) if keep]
-    lines = ["Cut off the white border right at the edge of the picture."]
-    if strip:
-        lines = [f"Cut off the white border, but keep the strip past the dashed line on the {' and '.join(strip)}.",
-                 "The next sheet goes over that strip, with its edge on the dashed line."]
+    ly = y1 + px(below) + px(0.1) if r < ROWS - 1 else px(0.3)
+    big, small = ImageFont.truetype(BOLD, 44), ImageFont.truetype(FONT, 36)
+    lx = px(0.45)
+    d.text((lx, ly), f"SplixRL poster   sheet {n} of {COLS * ROWS}   row {r + 1}, column {c + 1}", font=big, fill=ink)
+    cuts = [side for side, keep in (("top", r > 0), ("left", c > 0)) if keep]
+    if cuts:
+        lines = [f"Cut along the {' and '.join(cuts)} edge{'s' if len(cuts) > 1 else ''} of the picture only. Leave the other edges as printed."]
+        under = ([f"sheet {n - 1}'s right strip"] if c else []) + ([f"sheet {n - COLS}'s bottom strip"] if r else [])
+        lines.append(f"Lay it over {' and '.join(under)}, with the cut edge{'s' if len(cuts) > 1 else ''} on the dashed line{'s' if len(cuts) > 1 else ''}.")
+    else:
+        lines = ["No cutting. Lay this sheet down first.", "The other sheets go on top of it in number order."]
     for i, line in enumerate(lines):
-        d.text((x0, px(0.42) + i * 46), line, font=small, fill=(60, 60, 60))
-    # map of the layout
-    cell, gx, gy = 34, px(PAGE_W - 0.45) - COLS * 34, px(0.2)
+        d.text((lx, ly + 54 + i * 40), line, font=small, fill=grey)
+    by = ly + 54 + len(lines) * 40 + 28
+    d.line([(lx, by), (lx + px(1), by)], fill=ink, width=6)
+    d.text((lx + px(1) + 20, by - 20), "This bar should measure 1 inch. If not, print at 100% (actual size).", font=small, fill=grey)
+    # map of the layout, this sheet in red
+    cell = 34
+    gx, gy = px(PAGE_W - 0.45) - COLS * cell, ly + 4
     for rr in range(ROWS):
         for cc in range(COLS):
-            box = (gx + cc * cell, gy + rr * cell, gx + (cc + 1) * cell - 4, gy + (rr + 1) * cell - 4)
-            d.rectangle(box, fill=(200, 48, 46) if (rr, cc) == (r, c) else (220, 220, 220))
-    # 1 inch bar under the piece
-    by = y1 + px(below) + px(0.3)
-    if by + 40 < px(PAGE_H - 0.25):
-        d.line([(x0, by), (x0 + px(1), by)], fill=ink, width=6)
-        d.text((x0 + px(1) + 20, by - 18), "This bar should measure 1 inch. If not, print at 100% (actual size).", font=small, fill=(60, 60, 60))
+            cbox = (gx + cc * cell, gy + rr * cell, gx + (cc + 1) * cell - 4, gy + (rr + 1) * cell - 4)
+            d.rectangle(cbox, fill=(200, 48, 46) if (rr, cc) == (r, c) else (220, 220, 220))
+    assert by + 30 < (px(PAGE_H - 0.2) if r < ROWS - 1 else y0), (r, c)  # label fits in its margin
     return page
 
 
