@@ -79,9 +79,12 @@ def bars():
 
 
 def curves():
+    """Win rate during training against loop and chaser, stacked to fit one poster column.
+
+    Against random_safe all three pass 0.9 within about 20,000 steps, so it is left out."""
     runs = {"dyna": "runs/round0_reward2/dyna/seed*", "ddqn": "runs/round0/ddqn/seed*", "ppo": "runs/round0/ppo/seed*"}
-    fig, axes = plt.subplots(1, 3, figsize=(12.6, 3.3), sharey=True)
-    for ax, bot in zip(axes, BOTS):
+    fig, axes = plt.subplots(2, 1, figsize=(5.9, 3.35), sharex=True)
+    for ax, bot in zip(axes, BOTS[1:]):
         for key, label in ALGOS:
             series = []
             for d in sorted(glob.glob(str(ROOT / runs[key]))):
@@ -96,15 +99,18 @@ def curves():
             grid = np.array([[dict(pts).get(s, np.nan) for s in steps] for pts in series])
             m, sd = np.nanmean(grid, 0), np.nanstd(grid, 0)
             xs = np.array(steps) / 1000
-            ax.plot(xs, m, color=COL[key], lw=3.5, label=label, solid_capstyle="round")
+            ax.plot(xs, m, color=COL[key], lw=3, label=label, solid_capstyle="round")
             ax.fill_between(xs, np.clip(m - sd, 0, 1), np.clip(m + sd, 0, 1), color=COL[key], alpha=0.18, lw=0)
-        ax.set_title(f"Against {bot}", pad=8, fontfamily=ROUNDED)
-        ax.set_xlabel("Training steps (thousands)")
+        ax.set_title(f"Against {bot}", loc="left", pad=4, fontsize=15, fontfamily=ROUNDED)
         ax.set_ylim(0, 1.02)
+        ax.set_yticks([0, 0.5, 1])
+        ax.tick_params(labelsize=13)
         ax.yaxis.grid(True, alpha=0.12)
-    axes[0].set_ylabel("Win rate")
+    for ax in axes:
+        ax.set_ylabel("Win rate", fontsize=14)
+    axes[-1].set_xlabel("Training steps (thousands)", fontsize=15)
     # no legend: the colours match every other figure and the caption names them
-    fig.tight_layout()
+    fig.tight_layout(h_pad=0.6)
     fig.savefig(OUT / "fig_curves.png", dpi=300)
     plt.close(fig)
 
@@ -118,7 +124,7 @@ def heatmap():
         for j, b in enumerate(keys):
             if (a, b) in h2h:
                 mat[i, j] = h2h[(a, b)][0]
-    fig, ax = plt.subplots(figsize=(5.9, 4.1))
+    fig, ax = plt.subplots(figsize=(5.9, 3.25))
     ax.set_xlim(-0.5, 2.5)
     ax.set_ylim(2.5, -0.5)
     for i in range(3):
@@ -149,7 +155,46 @@ def heatmap():
     plt.close(fig)
 
 
-def board():
+def behavior():
+    """Won against lost games, and each algorithm's trip size (results/behavior/games.csv)."""
+    rows = list(csv.DictReader(open(ROOT / "results/behavior/games.csv")))
+    mean = lambda rs, k: st.mean(float(r[k]) for r in rs)
+    WON, LOST = "#EDE6E1", "#7A716C"
+    fig, axes = plt.subplots(1, 3, figsize=(12.6, 2.55), gridspec_kw={"width_ratios": [1, 1, 1.05]})
+    for ax, (k, title) in zip(axes[:2], (("close_calls", "Steps with the enemy\nwithin 2 tiles of the trail"),
+                                         ("max_trail", "Longest trail\n(tiles)"))):
+        x = np.arange(2)
+        for j, (won, colour, label) in enumerate(((1, WON, "Won games"), (0, LOST, "Lost games"))):
+            vals = [mean([r for r in rows if r["opponent"] == o and int(r["won"]) == won], k) for o in ("loop", "chaser")]
+            ax.bar(x + (j - 0.5) * 0.36, vals, 0.34, color=colour, label=label)
+            for xi, v in zip(x + (j - 0.5) * 0.36, vals):
+                ax.text(xi, v, f"{v:.1f}", ha="center", va="bottom", fontsize=13, fontfamily=ROUNDED, color="white")
+        ax.set_xticks(x, ["Against\nloop", "Against\nchaser"], fontsize=14, fontfamily=ROUNDED)
+        ax.set_title(title, fontsize=15, fontfamily=ROUNDED, pad=8)
+        ax.set_yticks([])
+        ax.spines["left"].set_visible(False)
+        ax.margins(y=0.18)
+    fig.legend(*axes[0].get_legend_handles_labels(), frameon=False, fontsize=13, ncol=2, loc="upper left",
+               bbox_to_anchor=(0.02, 1.0), handlelength=0.9)
+    ax = axes[2]
+    keys = [k for k, _ in ALGOS]
+    vals = [mean([r for r in rows if r["algo"] == k], "trip_gain") for k in keys]
+    ax.bar(range(3), vals, 0.6, color=[COL[k] for k in keys], edgecolor=[DARKER[k] for k in keys], linewidth=2.5)
+    for i, v in enumerate(vals):
+        ax.text(i, v, f"{v:.1f}", ha="center", va="bottom", fontsize=13, fontfamily=ROUNDED, color="white")
+    ax.set_xticks(range(3), [l for _, l in ALGOS], fontsize=14, fontfamily=ROUNDED)
+    for i, k in enumerate(keys):
+        ax.get_xticklabels()[i].set_color(COL[k])
+    ax.set_title("Tiles taken per trip\naway from home", fontsize=15, fontfamily=ROUNDED, pad=8)
+    ax.set_yticks([])
+    ax.spines["left"].set_visible(False)
+    ax.margins(y=0.18)
+    fig.tight_layout(w_pad=2.5, rect=(0, 0, 1, 0.9))
+    fig.savefig(OUT / "fig_behavior.png", dpi=300)
+    plt.close(fig)
+
+
+def board(rows: int = 9):
     """One real moment from a Double DQN vs PPO game, drawn the way the Splix client draws it.
 
     Sizes follow the open-source client (jespertheend/splix, client/src/main.js), where a tile
@@ -186,9 +231,9 @@ def board():
     dark = {pid: hexrgb(DARKER[k]) for pid, k in key.items()}
     shine = {pid: tuple(min(255, int(v * 1.1) + 8) for v in bright[pid]) for pid in key}
 
-    # crop to 15 rows centred on the action (trails and heads)
+    # crop to `rows` rows centred on the action (trails and heads)
     action = [r for _, _, tr in players for r, _ in tr] + [pos[0] for _, pos, _ in players]
-    rows = min(15, n)
+    rows = min(rows, n)
     r0 = int(np.clip(round(np.mean(action)) - rows // 2, 0, n - rows))
 
     U = 36  # pixels per client unit at 2x supersampling (a tile is 10 units)
@@ -273,5 +318,6 @@ if __name__ == "__main__":
     bars()
     curves()
     heatmap()
+    behavior()
     board()
     print("wrote", ", ".join(sorted(p.name for p in OUT.glob("fig_*.png"))))

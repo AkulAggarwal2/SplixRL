@@ -182,6 +182,8 @@ done
 python -m splixrl.evaluate --actors runs/round0/ddqn/seed*/best.pt --opponents frozen:runs/round0/ppo/seed{0,1,2}/best.pt \
     --episodes 20 --seed 30000 --out results/round0_final/h2h/ddqn_vs_ppo_games.csv
 python -m splixrl.compare     # tables (results/round0_final.md) and figures (plots/round0_final_bars.png, round0_head_to_head.png)
+python -m splixrl.behavior    # how the agents play in won and lost games (results/behavior/summary.md), and how many
+                              # test states never appeared in 200k steps of play (results/behavior/states.md)
 python -m splixrl.plot --run "Dyna=runs/round0_reward2/dyna/seed*" --run "Double DQN=runs/round0/ddqn/seed*" \
     --run "PPO=runs/round0/ppo/seed*" --metric win_rate --out plots/round0_all_win_rate.png
 ```
