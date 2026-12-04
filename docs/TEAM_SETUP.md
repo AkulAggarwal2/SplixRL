@@ -41,13 +41,11 @@ if step % ROUND0["eval_every"] == 0:
     evaluator(agent, step)  # writes run_dir/eval.csv
 ```
 
-Watch out: `python -m splixrl.train_dyna` defaults to reward **v1**. The
-Dyna results use `--reward-preset v2`.
+`python -m splixrl.train_dyna` uses these settings too.
 
 ## What to implement
 
-`splixrl/agents/ddqn.py` and `splixrl/agents/ppo.py` have the interface in
-their docstrings. In short:
+The interface:
 
 1. A class subclassing `Agent` with `act(obs, deterministic=True) -> int`,
    `save(path)` and `load(path)`.
@@ -69,7 +67,7 @@ Inputs: `obs["grid"]` float32 (6, 15, 15) and `obs["vec"]` float32 (11,);
 or rerun Dyna (about 80 minutes per seed):
 
 ```bash
-python -m splixrl.train_dyna --run-dir runs/round0/dyna/seed0 --seed 0 --steps 200000 --reward-preset v2
+python -m splixrl.train_dyna --run-dir runs/round0/dyna/seed0 --seed 0
 ```
 
 ## Comparing
@@ -88,14 +86,14 @@ territory, with mean ± std over the 3 seeds.
 What Dyna found, for the report (`results/SUMMARY.md`, sections 1–2): reward
 v1 collapses late (fixed by v2), and planning makes the late collapse worse.
 The same learner without planning (`--planning-updates 0`) is more consistent
-across seeds. That learner is Double DQN plus n-step returns, so it's also a
-useful sanity check for Akul's version.
+across seeds. That learner is plain Double DQN, so it's also a useful sanity
+check for Akul's version.
 
 ## Experiment 2 (optional): the same algorithms over plans
 
 After the per-tile version works. Each algorithm picks one of 17 plans
 (`splixrl.options.N_OPTIONS`), carried out by the same scripted
-controllers. Details are in the docstrings and in the README, "Experiment 2".
+controllers. Details are in the README, "Experiment 2".
 The key points:
 
 * Env: `splixrl.options.make_options_env(gamma=..., **env_kwargs)`. One `step`

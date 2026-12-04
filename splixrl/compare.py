@@ -1,20 +1,3 @@
-"""The final Round 0 comparison: table and figures from the evaluation files.
-
-    python -m splixrl.compare
-
-Reads ``results/round0_final/*.csv`` (each agent and bot against the bots, the
-same 100 games per opponent, made with ``splixrl.evaluate``) and
-``results/round0_final/h2h/*.csv`` (frozen agents against each other), and writes
-
-    results/round0_final.md       the tables
-    plots/round0_final_bars.png   win rate against each bot, mean +- std over seeds
-    plots/round0_head_to_head.png who beats whom, frozen against each other
-
-See README "Final comparison" for the commands that made the inputs.
-"""
-
-from __future__ import annotations
-
 import collections
 import csv
 import glob
@@ -26,14 +9,14 @@ BOTS = ("random_safe", "loop", "chaser")
 COLORS = {"dyna": "#1f77b4", "ddqn": "#ff7f0e", "ppo": "#2ca02c"}
 
 
-def algo_of(name: str) -> str:
+def algo_of(name):
     for key, _ in ALGOS:
         if key in name:
             return key
     return name
 
 
-def load(pattern: str) -> list[dict]:
+def load(pattern):
     rows = []
     for f in sorted(glob.glob(pattern)):
         rows += list(csv.DictReader(open(f)))
@@ -41,7 +24,6 @@ def load(pattern: str) -> list[dict]:
 
 
 def vs_bots(rows):
-    """{algo or bot: {bot: [win rate per seed]}}, plus per-seed rows."""
     table = collections.defaultdict(lambda: collections.defaultdict(list))
     for r in rows:
         table[algo_of(r["actor"])][r["opponent"]].append(r)
@@ -49,19 +31,18 @@ def vs_bots(rows):
 
 
 def head_to_head(games):
-    """Seat-balanced scores from per-game rows of both directions.
-
-    The acting agent always sits in seat 0 (its spawn and turn order), which is
-    an advantage, so X vs frozen Y and Y vs frozen X are combined: every game
-    counts for both algorithms, a 1-v-1 loss for one is a win for the other, a
-    draw is half each. Returns ({(x, y): (x's score, games)}, seat-0 win rate)."""
     score = collections.defaultdict(float)
     count = collections.Counter()
     seat0 = []
     for r in games:
         a, b = algo_of(r["actor"]), algo_of(r["opponent"])
         o = r["outcome"]
-        s_a = 1.0 if o == "win" else 0.5 if o == "draw" else 0.0
+        if o == "win":
+            s_a = 1.0
+        elif o == "draw":
+            s_a = 0.5
+        else:
+            s_a = 0.0
         score[(a, b)] += s_a
         score[(b, a)] += 1.0 - s_a
         count[(a, b)] += 1
@@ -71,11 +52,8 @@ def head_to_head(games):
     return out, (st.mean(seat0) if seat0 else None)
 
 
-def head_to_head_verdict(h2h) -> str:
-    """Which pairs differ by more than chance: a score counts as a real win when it is outside the 95% interval
-    around 0.5 for that many games."""
+def head_to_head_verdict(h2h):
     import math
-
     clear, even = [], []
     labels = dict(ALGOS)
     keys = [k for k, _ in ALGOS]
@@ -98,7 +76,7 @@ def mean_std(vals):
     return (st.mean(vals), st.pstdev(vals)) if len(vals) > 1 else (vals[0], 0.0)
 
 
-def main() -> None:
+def main():
     bots = vs_bots(load("results/round0_final/*.csv"))
     h2h, seat0 = head_to_head(load("results/round0_final/h2h/*_games.csv"))
     lines = ["# Round 0: final comparison", "",
@@ -135,13 +113,10 @@ def main() -> None:
             lines.append(f"| {xl} | " + " | ".join(cells) + " |")
     Path("results/round0_final.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
-
     import matplotlib
-
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import numpy as np
-
     fig, ax = plt.subplots(figsize=(7.5, 3.6))
     width = 0.2
     x = np.arange(len(BOTS))
@@ -159,7 +134,6 @@ def main() -> None:
     ax.grid(axis="y", alpha=0.3)
     fig.tight_layout()
     fig.savefig("plots/round0_final_bars.png", dpi=160)
-
     if h2h:
         keys = [k for k, _ in ALGOS]
         mat = np.full((3, 3), np.nan)
@@ -171,7 +145,8 @@ def main() -> None:
         im = ax.imshow(mat, vmin=0, vmax=1, cmap="RdYlGn")
         for i in range(3):
             for j in range(3):
-                ax.text(j, i, "–" if np.isnan(mat[i, j]) else f"{mat[i, j]:.2f}", ha="center", va="center", fontsize=11)
+                txt = "–" if np.isnan(mat[i, j]) else f"{mat[i, j]:.2f}"
+                ax.text(j, i, txt, ha="center", va="center", fontsize=11)
         labels = [l for _, l in ALGOS]
         ax.set_xticks(range(3), labels)
         ax.set_yticks(range(3), labels)
@@ -181,7 +156,10 @@ def main() -> None:
         fig.colorbar(im, fraction=0.046)
         fig.tight_layout()
         fig.savefig("plots/round0_head_to_head.png", dpi=160)
-    print("wrote results/round0_final.md, plots/round0_final_bars.png" + (", plots/round0_head_to_head.png" if h2h else ""))
+    wrote = "wrote results/round0_final.md, plots/round0_final_bars.png"
+    if h2h:
+        wrote += ", plots/round0_head_to_head.png"
+    print(wrote)
 
 
 if __name__ == "__main__":

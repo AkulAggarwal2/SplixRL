@@ -1,5 +1,3 @@
-"""SplixRL: a Splix.io-style territory game for comparing RL algorithms."""
-
 from gymnasium.envs.registration import register
 
 from .env import SplixEnv

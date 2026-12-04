@@ -1,39 +1,9 @@
-"""Opponent specs.
-
-A spec is a string (or an Opponent factory). String forms:
-
-    "random"            uniform random moves
-    "random_safe"       random, but avoids walls and its own trail
-    "loop"              LoopBot: small rectangular loops, runs home when threatened
-    "chaser"            ChaserBot: hunts nearby enemy trails, otherwise loops
-    "greedy"            LoopBot drawing big loops and ignoring danger until late:
-                        lots of land, and long trails to cut (kill practice)
-    "invader"           InvaderBot: raids the nearest enemy land and takes it home
-    "prowler"           ProwlerBot: goes to wait near the biggest territory on the map and
-                        pounces on trails it sees (25 tiles, reacts after 3 steps)
-    "cutter"            CutterBot: cuts a line through enemy land inside or against
-                        its own, taking the pieces the owner isn't standing in
-    "hunter"            ChaserBot that goes after exposed trails up to 20 tiles away:
-                        punishes loops that are too big for how close enemies are
-    "stalker"           ChaserBot that sees exposed trails anywhere (like a human
-                        scanning the minimap, but better) and travels to hunt them
-    "human"             ChaserBot that hunts like a person: sees trails only on its
-                        screen (25 tiles), reacts after 4 steps, chases up to 40 away
-    "loop?max_out=8&danger_dist=2"   bot with keyword arguments
-    "frozen:path/to/agent.pt"        a saved RL agent, frozen (never updated)
-
-Pass a list of specs as the env's opponent pool.
-"""
-
-from __future__ import annotations
-
 from pathlib import Path
-from typing import Any, Callable
 
 from .base import Opponent, bfs_first_action, safe_actions
 from .bots import ChaserBot, CutterBot, InvaderBot, LoopBot, ProwlerBot, RandomBot
 
-BOTS: dict[str, Callable[..., Opponent]] = {
+BOTS = {
     "random": lambda **kw: RandomBot(safe=False, **kw),
     "random_safe": lambda **kw: RandomBot(safe=True, **kw),
     "loop": LoopBot,
@@ -50,11 +20,10 @@ BOTS: dict[str, Callable[..., Opponent]] = {
     }),
 }
 
-# the fixed opponent set used for the main comparison (train + eval)
 DEFAULT_POOL = ("random_safe", "loop", "chaser")
 
 
-def _parse_value(v: str) -> Any:
+def _parse_value(v):
     for cast in (int, float):
         try:
             return cast(v)
@@ -65,7 +34,7 @@ def _parse_value(v: str) -> Any:
     return v
 
 
-def make_opponent(spec: Any) -> Opponent:
+def make_opponent(spec):
     if isinstance(spec, Opponent):
         raise TypeError("pass a spec string or a factory, not an Opponent instance (they hold per-episode state)")
     if callable(spec) and not isinstance(spec, str):
@@ -74,7 +43,6 @@ def make_opponent(spec: Any) -> Opponent:
         raise TypeError(f"bad opponent spec {spec!r}")
     if spec.startswith("frozen:"):
         from .frozen import FrozenOpponent
-
         return FrozenOpponent(spec[len("frozen:") :])
     name, _, query = spec.partition("?")
     if name not in BOTS:
@@ -87,8 +55,7 @@ def make_opponent(spec: Any) -> Opponent:
     return BOTS[name](**kwargs)
 
 
-def opponent_label(spec: Any) -> str:
-    """Short name for logs and tables."""
+def opponent_label(spec):
     if isinstance(spec, str):
         if spec.startswith("frozen:"):
             p = Path(spec[len("frozen:") :])

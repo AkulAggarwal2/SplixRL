@@ -50,9 +50,9 @@ Everything happens on a square grid, and all players move at once each step.
 
 `obs_mode="global"` gives the whole board instead.
 
-**Pausing** (`--allow-pause`, also `python -m splixrl.play --allow-pause` with P): a 4th action that stops the player, as the real server allows. Trails stay where they are, so a paused player with a trail out can still be cut. Any other action resumes relative to the old heading. `--max-pause` caps how long it may stand still. Warm starts (`--init-from`) can grow a 3-action checkpoint into a 4-action one: the old outputs are kept, and new inputs start at zero weight.
+**Pausing** (`--allow-pause`, also `python -m splixrl.play --allow-pause` with P): a 4th action that stops the player, as the real server allows. Trails stay where they are, so a paused player with a trail out can still be cut. Any other action resumes relative to the old heading. `--max-pause` caps how long it may stand still.
 
-**Options for big, crowded maps** (local mode, all off by default):
+**Options for big, crowded maps** (`SplixEnv` settings for local mode, all off by default; the main comparison uses none of them):
 
 | option | adds | why |
 |---|---|---|
@@ -67,9 +67,6 @@ Everything happens on a square grid, and all players move at once each step.
 
 | `--memory 100` (needs `--minimap`) | 3 minimap-frame channels: enemy heads seen in the last 100 steps (fading), land that appeared on the minimap, my land now owned by someone else; plus 4 `vec` numbers on stolen land (amount, distance, direction) | humans hunt from the minimap and eat into your land from outside your view; this gives the agent memory of who was around, who is expanding toward it, and what it just lost |
 
-The world model shifts and rotates the fine channels, only rotates the coarse ones, and leaves the minimap alone.
-
-**Learner options** (Dyna; defaults are the original learner): `--n-step 3` (multi-step returns), `--dueling true` (separate state value and action advantage), `--tau 0.005` (soft target updates), `--model-gate 0.35` (plan only while the world model's error on changed cells is below 0.35).
 
 **Reward** (`RewardConfig`, the same for every algorithm):
 * +0.1 per cell captured
@@ -125,7 +122,7 @@ Iterated "train against the frozen previous agent" learns best responses: it sho
 * Only these results support statements like "Dyna gets more territory than PPO".
 
 ```bash
-python -m splixrl.train_dyna --run-dir runs/round0/dyna/seed0 --seed 0 --steps 200000 --reward-preset v2
+python -m splixrl.train_dyna --run-dir runs/round0/dyna/seed0 --seed 0
 python -m splixrl.evaluate --actors random random_safe loop runs/round0/*/seed*/agent.pt \
     --opponents random_safe loop chaser --episodes 100 --summary-out results/round0.csv
 python -m splixrl.plot --run "Dyna=runs/round0/dyna/seed*" --run "DDQN=runs/round0/ddqn/seed*" \
@@ -140,7 +137,6 @@ python -m splixrl.plot --run "Dyna=runs/round0/dyna/seed*" --run "DDQN=runs/roun
 
 ```bash
 POOL="random_safe loop chaser frozen:runs/round0/dyna/seed0/agent.pt frozen:runs/round0/ddqn/seed0/agent.pt frozen:runs/round0/ppo/seed0/agent.pt"
-python -m splixrl.train_dyna --run-dir runs/round1/dyna/seed0 --opponents $POOL
 python -m splixrl.evaluate --actors runs/round1/*/seed0/agent.pt --opponents $POOL --pivot win_rate
 ```
 
@@ -207,63 +203,17 @@ Under v1 every seed later collapsed (0–0.05 vs chaser after 70k). v2 held up m
 
 Imagined transitions from an imperfect world model slowly pull the Q-values off course; without them the learner holds up. This is one seed so far, and more are needed. `runs/ablation/dyna_stable` (n-step, dueling, soft target, learning rate 1e-4, gated planning) learns much more slowly, most likely because of the learning rate.
 
-### Runs toward the real game
-
-`runs/territory40/dyna/seed0` uses:
-* 40×40 board, 4 opponents from the pool `random_safe loop chaser greedy invader`;
-* `--reward-preset score --gamma 0.995` (big loops pay out late; 0.99 made the agent too cautious);
-* territory rules: respawn, win at 50% of the map, 1500 steps;
-* all the observation options above, and the learner options;
-* `--lag-prob 0.05`;
-* 400k steps.
-
-This is the first agent trained with roughly what a player has on the real server.
-
 ### Problems found so far
 
 1. **Turtling beat the bots.** An agent that just circles inside its start square beat LoopBot 48/50 and ChaserBot 44/50: the bots drew loops right past it and got cut. Fix: bots leave home on the side away from enemy heads and keep 2 cells from them. After the fix the turtler loses 48/50 and 47/50. `test_bots_beat_turtling` guards this.
 2. **The reward paid for risk the game punishes.** With reward v1 (+0.1 per cell, flat −3 for dying), Dyna's training return kept rising after 50k steps (peak territory 52 → 103 cells), while its win rate against LoopBot fell from 0.85–1.0 to 0.15–0.2 and against ChaserBot from 0.35–0.65 to 0–0.05, in all 3 seeds. Big loops pay +6 and up, so getting cut sometimes is worth it under the reward, but losing everything on death loses the game. Fix (reward v2): `--reward-death-per-cell 0.1 --reward-lost-per-cell 0.1`. The return then adds up to final territory plus kills, like the real score. Runs: `runs/round0` (v1) vs `runs/round0_reward2` (v2). Training also keeps `best.pt`, the checkpoint with the best mean evaluation win rate.
 
 3. **Kill farming.** On 40×40 with respawning opponents, the agent learned to sit at home and cut InvaderBots as they raided: 20–25 kills a game, while its land stayed at 30–50 cells. The invaders walked into its land predictably. Fix: invaders abort a raid when an enemy head gets close and don't start one next to an enemy. An agent circling at home now gets 0 kills against them.
-4. **Wall hugging under lag.** An agent trained without lag turns on the last tile before walls: with 5% of turns landing a tile late, it dies to walls in 21 of 30 simulator games (0 of 30 without lag), and in 61 of 100 lives on the real server. Fix: train with `--lag-prob` / `--lag-range`.
+4. **Wall hugging under lag.** An agent trained without lag turns on the last tile before walls: with 5% of turns landing a tile late, it dies to walls in 21 of 30 simulator games (0 of 30 without lag), and in 61 of 100 lives on the real server. Fix: train with lag (`lag_prob` or `lag_range` in `SplixEnv`).
 
-### Training for the real game
+### Earlier real-game Dyna runs
 
-`runs/realgame/dyna/seed0`, 600k steps (this replaced an earlier stage-2 run that was missing pausing, the rank bonus and the hunter bot):
-* **Every episode is different:** board 24–72 tiles, 2–10 opponents, 0–10% lag, respawning opponents spawned anywhere. Bots draw new loop sizes and caution each life (`?jitter=true`).
-* **Self-play league:** every 25k steps a frozen copy of the agent joins the opponent pool (newest 4 kept).
-* **All observation options,** plus `--escape-features`: the escape margin, (nearest enemy's distance to my trail) − (my distance home). That's the game's basic safety rule.
-* **Pausing** (`--allow-pause`): a 4th action, stop moving, at most 20 steps in a row.
-* **Reward `score_rank`:** the real score (1 per tile, 500 per kill, land lost on death), plus up to 3 at the end for holding more land than the opponents. Creeping along with 1–2-tile loops ends up behind, so it no longer pays.
-* **Memory** (`--memory 100`), and **stalker bots** that hunt exposed trails from anywhere on the map.
-* **Hunter bots,** which chase exposed trails from 20 tiles away. Loops too big for how close enemies are get punished, so the escape-margin rule is learned from experience.
-* **Learner:** γ 0.995, 3-step returns, dueling network, soft target, 1 gated planning update.
-* **Evaluation** is fixed at 48×48, 6 opponents, 5% lag, and `best.pt` is chosen by evaluation return (real-score units).
-* `--init-from` can warm-start a stage from an earlier checkpoint with the same inputs.
-
-### Curriculum (current approach for the real-game agent)
-
-Training straight in the full setting (up to 10 opponents including hunters and stalkers) didn't work. Almost every early attempt ended in a quick death, and at 100k steps the agent still died within 50–220 steps without growing past its start square (`runs/realgame_hard_from_scratch`). So training goes in stages instead, each starting from the last (`runs/curriculum/run.sh`):
-
-* **A** is the 20×20 duel agent (`runs/round0_reward2/dyna/seed1/best.pt`): beats LoopBot 94%, ChaserBot 76%.
-* **B:** 24–40 boards, 1–4 opponents (loop, chaser, greedy, invader, jittered), up to 5% lag, all observation options and pausing. Reward: v2 + kill 10 + rank bonus 10. 400k steps.
-* **C:** the full setting (24–72 boards, 2–10 opponents incl. hunters and stalkers, up to 10% lag, self-play league). 1M steps.
-
-Hand-off from B to C (`runs/curriculum/handoff.sh`): training-time evaluation uses only 10 games per opponent, so `best.pt` can be a lucky early checkpoint. Partway through B, `best.pt` was still B's step-0 checkpoint. After B finishes, `python -m splixrl.select_best` re-evaluates every second checkpoint on the same seeds with 20 games per opponent, and C starts from the winner.
-
-`--init-from` matches inputs **by name** when they differ (`load_by_name`): conv input channels and `vec` features the old agent had keep their weights; new ones start at zero; the output grows for the pause action. The grown network computes exactly the old agent's Q-values on the inputs they share (`test_curriculum_warm_start_matches_inputs_by_name`).
-
-At step 0 of B, before any new training, the transferred agent peaks at 73–117 cells, lives 175–433 steps and gets 0.4–7.5 kills a game in the new setting.
-
-### Speed
-
-On the full real-game setup (random 24–72 boards, up to 10 bots, all observation options), training went from ~27 to ~300–420 steps/s on an M4:
-* **Spawning:** the crowd is capped by board capacity instead of retrying random placements (env 35 → 712 steps/s).
-* **League copies:** drawn per seat with `--league-prob` (default 15%) rather than added to the pool, since every frozen agent builds a full observation each step.
-* **Bots:** BFS and distance grids are compiled with numba and cached per step (BFS was ~40% of env time).
-* **Observations:** cheap-land search cropped to the view range; no per-float `np.clip`.
-* **`--planning-updates 0` for the real-game agent:** the world model never got accurate enough to pass its gate, but it was still trained every 4 steps.
-* **`--num-envs N`:** N games in worker processes (one replay buffer per game, so n-step returns don't mix), batches joined on the CPU and moved to the GPU once.
+We also trained Dyna for the real server: bigger boards, more opponents, pausing, n-step returns, a dueling network, a staged curriculum and a self-play league. None of it is part of the comparison, so that code was removed to keep `splixrl/agents/dyna.py` to the learner the comparison used. It is in the git history up to commit `ea70c2b`.
 
 ## Real game
 
@@ -291,28 +241,21 @@ How it works. Once per tile, `live.py` rebuilds a `SplixGame` snapshot from what
 
 **Lag.** The server drops turn messages while a tick runs slow, and it can apply a turn late or rewind a player. The client therefore checks that every turn comes back from the server, re-sends turns that don't (the server then rewinds to that tile), and logs turns, confirmations, re-sends and lost turns per life.
 
-That cut Dyna's wall deaths on the server from 4/10 lives to 1/10: mean tiles went from 83 to 101 and mean time alive from 30 s to 36.5 s, at 50–60k training steps against 4 bots. To make agents robust to the rest, train with `--lag-prob 0.05`, where turns sometimes land a tile late. The world model then has to learn that moves are uncertain too.
+That cut Dyna's wall deaths on the server from 4/10 lives to 1/10: mean tiles went from 83 to 101 and mean time alive from 30 s to 36.5 s, at 50–60k training steps against 4 bots.
 
 ## Experiment 2 (optional): the same algorithms over options
 
-The main comparison stays per-tile. Experiment 2 asks whether the action abstraction changes which algorithm wins. All three algorithms choose among the 17 plans in `splixrl/options.py` (`N_OPTIONS`), run by the same scripted controllers. Those are 10 rectangular loops, home, reclaim, attack, ambush, 2 adaptive loops and steal-edge, plus shared rules (the safety cushion, defend reflex, early turns, race-checked attacks, strips; see `results/SUMMARY.md`).
+The main comparison stays per-tile. Experiment 2 asks whether the action abstraction changes which algorithm wins. Double DQN and PPO choose among the 17 plans in `splixrl/options.py` (`N_OPTIONS`), run by the same scripted controllers. Those are 10 rectangular loops, home, reclaim, attack, ambush, 2 adaptive loops and steal-edge, plus shared rules (the safety cushion, defend reflex, early turns, race-checked attacks, strips; see `results/SUMMARY.md`).
 
 * **Harder setting than experiment 1.** On 20×20 with one opponent, even an *untrained* options agent wins 100% against random_safe and loop, so win rates saturate. Use: 32×32, 3 opponents drawn from `random_safe loop chaser greedy invader`, respawn, 1500 steps, `--reward-preset v2`. Compare on **return and peak territory**, not win rate.
 * **Same budget in game steps.** One decision runs about 10 tiles, so 20k decisions ≈ 200k tiles. Report game steps on the x-axis.
-* **Dyna plans with an option model.** The world model predicts the state after a whole plan, and imagined transitions are discounted by the running mean of γ^(plan length). `--planning-updates 0` gives the no-planning ablation, as in experiment 1.
 
-```bash
-python -m splixrl.train_dyna --run-dir runs/exp2/dyna/seed0 --seed 0 --options --train-freq 1 --steps 20000 \
-    --size 32 --n-opponents 3 --opponents random_safe loop chaser greedy invader --respawn --max-steps 1500 \
-    --eval-opponents loop chaser greedy invader --eval-size 32 --eval-n-opponents 3 --reward-preset v2
-```
-
-For Double DQN and PPO, see the "Experiment 2" notes in `splixrl/agents/ddqn.py` / `ppo.py`. Use `make_options_env(gamma, **env_kwargs)` and bootstrap with `info["option_disc"]` (γ^k) instead of γ. Save `"options": {...}` in the checkpoint, and every tool then plays the agent plan by plan.
+See the "Experiment 2" notes in `splixrl/agents/ddqn.py` / `ppo.py`. Use `make_options_env(gamma, **env_kwargs)` and bootstrap with `info["option_disc"]` (γ^k) instead of γ. Save `"options": {...}` in the checkpoint, and every tool then plays the agent plan by plan.
 
 ## Training each algorithm (Round 0)
 
 ```bash
-python -m splixrl.train_dyna --run-dir runs/round0_reward2/dyna/seed0 --seed 0 --steps 200000 --reward-preset v2
+python -m splixrl.train_dyna --run-dir runs/round0_reward2/dyna/seed0 --seed 0
 python -m splixrl.train_ddqn --run-dir runs/round0/ddqn/seed0 --seed 0
 python -m splixrl.train_ppo  --run-dir runs/round0/ppo/seed0 --seed 0
 ```
@@ -321,7 +264,7 @@ DDQN and PPO take the Round 0 settings from `splixrl/experiment.py` by default. 
 
 ## Dyna details
 
-`python -m splixrl.train_dyna --help` lists every setting. Defaults:
+`python -m splixrl.train_dyna --help` lists every setting. It trains with the Round 0 settings from `splixrl/experiment.py`. Defaults:
 * 200k real steps, Adam 2.5e-4, γ 0.99, batch 64, replay 50k.
 * Double DQN target with a hard target sync every 1000 updates; ε 1→0.05 over 30% of training.
 * One real Q-update and one world-model update every 4 env steps, plus **3 imagined Q-updates** per real one.
@@ -342,7 +285,7 @@ splixrl/opponents/       bots, frozen agents, spec parsing
 splixrl/agents/          Agent interface, Dyna, Double DQN, PPO, load_agent
 splixrl/experiment.py    the Round 0 settings every algorithm uses
 splixrl/evaluation.py    evaluate, summarize, TrainingEvaluator
-splixrl/train_dyna.py    Dyna training CLI (also the options agent)
+splixrl/train_dyna.py    Dyna training CLI
 splixrl/train_ddqn.py    Double DQN training CLI
 splixrl/train_ppo.py     PPO training CLI
 splixrl/evaluate.py      results table / cross-play CLI

@@ -1,61 +1,45 @@
-"""Options (temporally extended actions): an agent that picks plans, not tiles.
-
-A per-tile agent has to make 20-40 decisions that all agree to draw one clean
-loop; with limited training some of them don't, which shows up as wiggly,
-staircase or runaway trails. Here the agent picks an option ("draw a 7x5 loop
-turning left", "go home", "reclaim", "attack", "ambush") and a scripted
-controller carries it out tile by tile. The learner decides what matters:
-when to expand, how far, which way, when to attack, defend or go home.
-
-This is the options framework (Sutton, Precup & Singh 1999). Learning over
-options is a semi-MDP: each decision's reward is the discounted sum over the
-option's steps, and the bootstrap discount is gamma ** (option length).
-
-Every option shares one safety rule: while a trail is out, if the escape
-margin (nearest visible enemy's distance to my trail minus my distance home)
-falls to ``safety + lag_slack * lag``, abort and take the shortest safe way
-home. The default cushion of 6 tiles was picked on 60 hard test games
-(48x48, 6 opponents incl. hunters/stalkers): return 89 at 2 tiles, 101 at 4,
-118 at 6, 102 at 9 -- humans and hunters head for your trail as soon as you
-leave, so the race has to be called early. More lag means acting earlier, because a turn can land a tile late.
-No option runs longer than MAX_OPTION_STEPS, and a loop always ends at home.
-
-Every option also shares a defend reflex: when an enemy trail lies on my own
-land within DEFEND_RADIUS, go cut it, moving only over my own land (where I
-can't be killed). An enemy eating into my territory is the easiest kill in
-the game, so it is not left to the learner to notice.
-"""
-
-from __future__ import annotations
-
 import numpy as np
 
-from .game import DIRS, EMPTY, PAUSE, STRAIGHT, TURN_LEFT, TURN_RIGHT, SplixGame
+from .game import DIRS, EMPTY, PAUSE, STRAIGHT, TURN_LEFT, TURN_RIGHT, SplixGame, heading_towards
 from .opponents.base import bfs_first_action, safe_actions
 
-LOOP_SIZES = ((3, 3), (5, 4), (7, 5), (10, 6), (14, 8))  # (tiles out, tiles along)
-OPTIONS: tuple[tuple, ...] = tuple(
+LOOP_SIZES = ((3, 3), (5, 4), (7, 5), (10, 6), (14, 8))
+OPTIONS = tuple(
     ("loop", out, side, turn) for out, side in LOOP_SIZES for turn in (TURN_LEFT, TURN_RIGHT)
 ) + (("home",), ("reclaim",), ("attack",), ("ambush",)) + (
-    # adaptive plans (appended last, so older options agents can be grown into this set):
-    ("open_loop",),  # head for the most open direction, loop sized to the free space there
-    ("safe_loop",),  # same direction choice, loop sized to stay ahead of the nearest enemy
-    ("steal_edge",),  # bite a strip off the neighbouring enemy land (land just taken from me first)
+    ("open_loop",),
+    ("safe_loop",),
+    ("steal_edge",),
 )
 N_OPTIONS = len(OPTIONS)
-OPTION_NAMES = tuple(
-    f"loop {o[1]}x{o[2]} {'L' if o[3] == TURN_LEFT else 'R'}" if o[0] == "loop" else o[0] for o in OPTIONS
-)
 
 
-def _open_space(game: SplixGame, pid: int, h: int, reach: int = 18) -> float:
-    """How attractive direction h is: free tiles in a window ahead, minus enemies there."""
+def _strip_rate(strip, pos):
+    _, start, _, side_len, out_len = strip
+    walk = abs(start[0] - pos[0]) + abs(start[1] - pos[1])
+    return side_len * out_len / (side_len + 2 * out_len + walk)
+
+
+def _option_name(o):
+    if o[0] != "loop":
+        return o[0]
+    side = "L" if o[3] == TURN_LEFT else "R"
+    return f"loop {o[1]}x{o[2]} {side}"
+
+
+OPTION_NAMES = tuple(_option_name(o) for o in OPTIONS)
+
+
+def _open_space(game, pid, h, reach=18):
     p = game.players[pid]
     n = game.size
     dr, dc = int(DIRS[h, 0]), int(DIRS[h, 1])
     half = reach // 2
     cr, cc = p.pos[0] + dr * (half + 2), p.pos[1] + dc * (half + 2)
-    r0, r1, c0, c1 = max(0, cr - half), min(n, cr + half + 1), max(0, cc - half), min(n, cc + half + 1)
+    r0 = max(0, cr - half)
+    r1 = min(n, cr + half + 1)
+    c0 = max(0, cc - half)
+    c1 = min(n, cc + half + 1)
     if r0 >= r1 or c0 >= c1:
         return -1e9
     free = (game.owner[r0:r1, c0:c1] == EMPTY) & (game.trail[r0:r1, c0:c1] == EMPTY)
@@ -66,8 +50,7 @@ def _open_space(game: SplixGame, pid: int, h: int, reach: int = 18) -> float:
     return score
 
 
-def _recently_lost(game: SplixGame, pid: int) -> np.ndarray:
-    """My land that someone else owns now, from the observation memory (if any)."""
+def _recently_lost(game, pid):
     mem = (getattr(game, "obs_memory", None) or {}).get(pid)
     if not mem or not mem.get("maps"):
         return np.zeros_like(game.owner, dtype=bool)
@@ -77,15 +60,16 @@ def _recently_lost(game: SplixGame, pid: int) -> np.ndarray:
     return old_own & (game.owner != pid) & (game.owner != EMPTY)
 
 
-def _enemy_edge(game: SplixGame, pid: int, h: int, lost: np.ndarray, reach: int = 8) -> float:
-    """How good direction h is for biting into enemy land: enemy-owned tiles
-    (land just taken from me counts triple) in a strip next to me, minus enemies."""
+def _enemy_edge(game, pid, h, lost, reach=8):
     p = game.players[pid]
     n = game.size
     dr, dc = int(DIRS[h, 0]), int(DIRS[h, 1])
     cr, cc = p.pos[0] + dr * (reach // 2 + 2), p.pos[1] + dc * (reach // 2 + 2)
     half = reach // 2 + 2
-    r0, r1, c0, c1 = max(0, cr - half), min(n, cr + half + 1), max(0, cc - half), min(n, cc + half + 1)
+    r0 = max(0, cr - half)
+    r1 = min(n, cr + half + 1)
+    c0 = max(0, cc - half)
+    c1 = min(n, cc + half + 1)
     if r0 >= r1 or c0 >= c1:
         return -1e9
     window = game.owner[r0:r1, c0:c1]
@@ -97,8 +81,7 @@ def _enemy_edge(game: SplixGame, pid: int, h: int, lost: np.ndarray, reach: int 
     return score
 
 
-def _free_run(game: SplixGame, pid: int, h: int, limit: int = 20) -> int:
-    """Free tiles straight ahead in direction h, starting past my own land."""
+def _free_run(game, pid, h, limit=20):
     p = game.players[pid]
     r, c = p.pos
     dr, dc = int(DIRS[h, 0]), int(DIRS[h, 1])
@@ -108,7 +91,7 @@ def _free_run(game: SplixGame, pid: int, h: int, limit: int = 20) -> int:
         if not (0 <= r < game.size and 0 <= c < game.size):
             break
         if game.owner[r, c] == pid and not seen_free:
-            continue  # still crossing my own land
+            continue
         if game.trail[r, c] != EMPTY or (game.owner[r, c] != EMPTY and game.owner[r, c] != pid):
             break
         seen_free = True
@@ -119,13 +102,13 @@ def _free_run(game: SplixGame, pid: int, h: int, limit: int = 20) -> int:
 
 MAX_OPTION_STEPS = 90
 DEFEND_RADIUS = 15
-DEFEND_RACE_ONLY = True  # go for an enemy trail on my land only if I get there before its owner is home (live deaths)
-DEFEND_SLACK = 1  # cut an enemy trail lying on my land when it is this close
-VIEW = 25  # options only look this far (the server's range)
+DEFEND_RACE_ONLY = True
+DEFEND_SLACK = 1
+VIEW = 25
 ORDER = [STRAIGHT, TURN_LEFT, TURN_RIGHT]
 
 
-def _enemy_heads(game: SplixGame, pid: int, exclude=None) -> np.ndarray:
+def _enemy_heads(game, pid, exclude=None):
     p = game.players[pid]
     heads = [q.pos for q in game.players
              if q.alive and q.pid != pid and getattr(q, "key", q.pid) != exclude
@@ -133,102 +116,63 @@ def _enemy_heads(game: SplixGame, pid: int, exclude=None) -> np.ndarray:
     return np.array(heads, dtype=np.int64).reshape(-1, 2)
 
 
-MEMORY_TRUST = 30  # remembered enemies older than this many steps are ignored
-MEMORY_APPROACH = True  # a remembered enemy that was heading my way is assumed to keep coming at full speed
-MEMORY_SPEED = 0.5  # an unseen enemy is assumed to have closed in this many tiles per step since seen
-# Loops are sized to fit the safety budget before they start (out + along <=
-# BUDGET_SHARE * (nearest enemy reach - cushion)), so they finish as rectangles
-# instead of being aborted halfway, which captured almost nothing.
+MEMORY_TRUST = 30
+MEMORY_APPROACH = True
+MEMORY_SPEED = 0.5
 BUDGET_SHARE = 0.8
-IDLE_BUDGET = 12  # expand instead of waiting at home when a strip this big fits (None: only with nobody on screen)
-UNSEEN_REACH = None  # with no enemy known, assume one this many tiles away (None: no limit)
-BELIEF_STALE = False  # when the tile count shows land gone out of view, stop trusting land not seen lately
+IDLE_BUDGET = 12
+UNSEEN_REACH = None
+BELIEF_STALE = False
 STALE_STEPS = 60
-STALE_NEAR_GROWTH = True  # first suspect my unseen land next to fresh land on the minimap
-UNKNOWN_OWNER = 126  # land I once owned but can't vouch for: treated like someone else's
-CLIENT_VIEW = True  # in simulation, options agents plan from what a real client would know
-LAG_CAP = 0.1  # the most lag the safety cushion accounts for (training and tests used 0 - 0.1)
-# Unseen enemies are assumed to be at least this many tiles inside the edge of my view (lag, and the server's view is not exactly square).
+STALE_NEAR_GROWTH = True
+UNKNOWN_OWNER = 126
+CLIENT_VIEW = True
+LAG_CAP = 0.1
 UNSEEN_MARGIN = 5
-# Don't start a loop the budget can't fit (it would be turned back at once).
 NO_DOOMED_LOOPS = True
 MIN_LOOP = 4
-# Turn a loop's side leg toward my land so it lies along the edge.
 HUG_EDGE = True
-# If all my land is a hole inside one enemy's land, their next loop anywhere
-# takes all of it (and I die with no land left): cut a strip out to the
-# open first.
-BREAK_OUT = False  # under the real capture rule it adds nothing (see SUMMARY)
-# Turn one tile early when the tile after next is a wall or my own trail: a
-# turn that lands a tile late (lag) then still lands safely. Most deaths in
-# simulation were wall hits from last-tile turns.
+BREAK_OUT = False
 LAG_GUARD = True
-# Attack only races I win: I reach the victim's trail at least RACE_SLACK
-# steps before it gets home and before it could reach my trail. While such a
-# race is on, the victim doesn't count in the safety rule; everyone else does.
 SAFE_ATTACK = True
 RACE_SLACK = 2
-# From my own land, take any winnable race within KILL_REACH, whatever plan I'm on.
-KILL_REFLEX = False  # more kills but almost twice the deaths in testing
+KILL_REFLEX = False
 KILL_REACH = 12
-# Expand with strips: when a loop is due, lay a d x L rectangle flush along
-# the straightest stretch of my edge nearby instead (staying within d tiles of
-# my land the whole way), picking the most land per step of the trip.
 STRIPS = True
-# Only see enemy trails on my land that are on screen, as the real client does.
 VIEW_DEFEND = True
-# My tile count dropping with no enemy trail on my land in view means land is
-# being taken where I can't see: walk over my land to where it likely is --
-# border other land has grown toward lately (minimap), else border other land
-# touches, else my land out of view. At most one patrol per ALARM_COOLDOWN steps.
-LAND_ALARM = False  # off: walking to a far border arrives after the raid (see SUMMARY)
-ALARM_TILES = 5   # tiles lost within ALARM_WINDOW steps
+LAND_ALARM = False
+ALARM_TILES = 5
 ALARM_WINDOW = 20
-ALARM_COOLDOWN = 60  # steps between patrols
-PATROL_STEPS = 80  # a patrol keeps going this long to reach the threatened border (big territories)
-GROWTH_AGE = 30  # "approaching": other land that appeared within this many steps
+ALARM_COOLDOWN = 60
+PATROL_STEPS = 80
+GROWTH_AGE = 30
 MAX_STRIP = 24
 MAX_DEPTH = 8
-STRIP_SKIP_HOLES = True  # no strips into holes in my land (enclosed enemy land is for the cut)
-GLOBAL_FILL = True  # strips prefer keeping my WHOLE territory compact (area / bounding box), not just the part in view
-SAFE_STRIPS_KNOWN = False  # the same whenever any enemy is known, on screen or remembered (being tested)
-SAFE_STRIPS_ON_SCREEN = False  # tested: more deaths and less land at real scale (hard mix 85%/80% -> 75%/65% survival)
-SAFE_STRIPS = False  # tested: strips got too small, more trips and more deaths. Was: a strip's whole trail must fit in the safety budget (it used to be the size, so the trail could be out twice as long)
-STRIP_EXPOSURE_WEIGHT = 0.5  # a step with my trail out costs this much more than a step walking on my land
-CORNER_GAP = 3  # a corner start may bridge this many tiles between the strip and my land
-STRIP_USE_CORNERS = True  # start a strip from the end that lets it finish by running into my land
-STRIP_WINDOW = 25  # strips may start this far away (50 tested: no better, more deaths)
+STRIP_SKIP_HOLES = True
+GLOBAL_FILL = True
+SAFE_STRIPS_KNOWN = False
+SAFE_STRIPS_ON_SCREEN = False
+SAFE_STRIPS = False
+STRIP_EXPOSURE_WEIGHT = 0.5
+CORNER_GAP = 3
+STRIP_USE_CORNERS = True
+STRIP_WINDOW = 25
 STRIP_MAX_WALK = 50
-STRIP_WALK_WEIGHT = 1.0  # how much a step walking over my land to the strip's start counts against it
-# Cut a line through enemy land enclosed by mine, away from its owner's head:
-# the server gives me every piece the owner isn't standing in. Only when the
-# owner can't reach the line before I'm across it.
+STRIP_WALK_WEIGHT = 1.0
 CUT_REFLEX = True
-# Close dents: a straight trail across the mouth of a dent in my land, from my
-# land to my land, takes the whole dent. Chosen over a strip when it gains
-# more land per step.
 CLOSE_DENTS = True
-MAX_CLOSE = 30  # longest line across a dent
-# The line stays on screen (where trails and heads are visible), but what it
-# would capture is worked out over CLOSE_WINDOW tiles each way, from my
-# remembered land and the minimap, so a dent bigger than the screen counts whole.
+MAX_CLOSE = 30
 CLOSE_WINDOW = 60
-FAILED_LINE_MEMORY = True  # a line that took far less than planned isn't retried for a while
+FAILED_LINE_MEMORY = True
 FAILED_LINE_COOLDOWN = 300
-LINE_REACH_CHECK = True  # a line is only drawn if no enemy, seen or remembered, could reach any tile of it first
-CLOSE_GUARD_ENEMY_LAND = True  # a dent line may cross someone's land only if its owner is on screen and loses the race
-CLOSE_BUDGET_FACTOR = 1.0  # a line may be this many safety budgets long
-CUT_SLACK = 1  # the owner must need more than (tiles left to cross + this) steps to reach my line
-BREAK_OUT_THRESHOLD = 2.0  # escape cushion while breaking out (normal: safety + lag slack)
+LINE_REACH_CHECK = True
+CLOSE_GUARD_ENEMY_LAND = True
+CLOSE_BUDGET_FACTOR = 1.0
+CUT_SLACK = 1
+BREAK_OUT_THRESHOLD = 2.0
 
 
-def _enemy_reach(game: SplixGame, pid: int, exposed: np.ndarray, exclude=None) -> int | None:
-    """Fewest steps any enemy could need to touch ``exposed`` cells.
-
-    Visible heads count at their distance. Enemies seen recently but now out of
-    sight count too: last seen ``age`` steps ago at P, they could be ``age``
-    tiles closer by now (the observation memory, see obs.memory_planes).
-    """
+def _enemy_reach(game, pid, exposed, exclude=None):
     best = None
     heads = _enemy_heads(game, pid, exclude)
     if len(heads):
@@ -236,8 +180,6 @@ def _enemy_reach(game: SplixGame, pid: int, exposed: np.ndarray, exclude=None) -
     mem = (getattr(game, "obs_memory", None) or {}).get(pid)
     if mem:
         clock = int(getattr(game, "clock", game.t))
-        # An enemy I can't see now is outside my view, so it needs at least
-        # VIEW + 1 - (how far the cell is from my head) steps to reach that cell.
         head = np.array(game.players[pid].pos)
         unseen = np.maximum(0, VIEW + 1 - UNSEEN_MARGIN - np.abs(exposed - head).max(1))
         headings = mem.get("heading", {})
@@ -250,18 +192,15 @@ def _enemy_reach(game: SplixGame, pid: int, exposed: np.ndarray, exclude=None) -
                 speed = MEMORY_SPEED
                 h = headings.get(key)
                 if MEMORY_APPROACH and h is not None and float(DIRS[h] @ (me_pos - np.array(pos))) > 0:
-                    speed = 1.0  # it was heading my way when I lost sight of it: assume it kept coming
+                    speed = 1.0
                 guess = np.abs(exposed - np.array(pos)).sum(1) - speed * age
                 d = max(0, int(np.maximum(guess, unseen).min()))
                 best = d if best is None else min(best, d)
     return best
 
 
-def enclosure(game: SplixGame, pid: int) -> tuple[int, np.ndarray] | None:
-    """(enemy pid, cells outside its closure) if all my land lies inside one
-    enemy's land (a hole in it), else None. Only land I know about counts."""
+def enclosure(game, pid):
     from scipy.ndimage import binary_fill_holes
-
     own = game.owner == pid
     if not own.any():
         return None
@@ -271,7 +210,6 @@ def enclosure(game: SplixGame, pid: int) -> tuple[int, np.ndarray] | None:
         if not q.alive or q.pid == pid:
             continue
         theirs = (game.owner == q.pid) | (game.trail == q.pid)
-        # quick test first: is my first tile walled in by their land on all four sides?
         if not (theirs[:r, c].any() and theirs[r + 1:, c].any() and theirs[r, :c].any() and theirs[r, c + 1:].any()):
             continue
         closed = binary_fill_holes(theirs)
@@ -280,10 +218,7 @@ def enclosure(game: SplixGame, pid: int) -> tuple[int, np.ndarray] | None:
     return None
 
 
-def escape_margin(game: SplixGame, pid: int, exclude=None) -> float:
-    """(fewest steps an enemy -- visible, or seen recently -- needs to reach my
-    trail or head) - (my distance home). ``exclude``: an enemy I'm about to
-    kill, whose race I've already checked."""
+def escape_margin(game, pid, exclude=None):
     p = game.players[pid]
     exposed = np.array([*p.trail, p.pos], dtype=np.int64).reshape(-1, 2)
     reach = _enemy_reach(game, pid, exposed, exclude)
@@ -298,45 +233,39 @@ def escape_margin(game: SplixGame, pid: int, exclude=None) -> float:
     return float(reach - home)
 
 
-def enemy_near(game: SplixGame, pid: int, radius: int) -> bool:
+def enemy_near(game, pid, radius):
     heads = _enemy_heads(game, pid)
     p = game.players[pid]
     return bool(len(heads)) and int(np.abs(heads - np.array(p.pos)).sum(1).min()) <= radius
 
 
 class OptionRunner:
-    """Carries out one option for one player. ``act`` returns a primitive
-    action each step, or None once the option is over."""
-
-    def __init__(self, option: int, rng: np.random.Generator, lag: float = 0.0, can_pause: bool = True,
-                 safety: float = 6.0, lag_slack: float = 30.0, defend: bool = True):
+    def __init__(self, option, rng, lag=0.0, can_pause=True,
+                 safety=6.0, lag_slack=30.0, defend=True):
         self.kind, *self.params = OPTIONS[option]
         self.option = option
         self.rng = rng
         self.can_pause = can_pause
-        # lag above LAG_CAP was never trained or tested: don't let a pessimistic
-        # estimate shrink every plan to a few tiles
         self.threshold = safety + lag_slack * min(lag, LAG_CAP)
         self.steps = 0
-        self.phase: str | None = None
+        self.phase = None
         self.left_home = False
         self.done = False
-        self.aborted = False  # the safety rule fired
-        self.face: int | None = None  # world direction an adaptive loop heads out in
+        self.aborted = False
+        self.face = None
         self.defend = defend
-        self.idle_guard = True  # never stand around on my land with nobody in view (helps against human-like bots, see SUMMARY)
+        self.idle_guard = True
         self.idled_off = False
-        self.defended = 0  # steps spent on the defend reflex
-        self.broke_out = False  # switched to breaking out of an enclosure
+        self.defended = 0
+        self.broke_out = False
         self.base_threshold = self.threshold
-        self.prey = None  # (key, trail cells) of an enemy whose race I'm winning
-        self.cutting = None  # (start, h, gain, line cells, owner key) of a cut through enemy land
-        self.alarmed = False  # went to look for land being taken out of view
-        self.notes: list[str] = []  # what happened during the plan, for --explain
+        self.prey = None
+        self.cutting = None
+        self.alarmed = False
+        self.notes = []
         self.target = None
         self.patrol_kind = None
 
-    # -- helpers ----------------------------------------------------------------
     def _near(self, game, pid, radius=2):
         n = game.size
         m = np.zeros((n, n), bool)
@@ -361,13 +290,11 @@ class OptionRunner:
         return a
 
     def _checked(self, game, pid, a):
-        """Use action a unless it is fatal (wall / own trail); then head home."""
         if a is None or not game.is_safe(pid, a):
             return self._go_home(game, pid)
         return a
 
     def _late_turn_fatal(self, game, pid, heading=None, pos=None):
-        """Would going straight one more tile leave no room for a late turn?"""
         p = game.players[pid]
         h = p.heading if heading is None else heading
         r, c = p.pos if pos is None else pos
@@ -378,12 +305,15 @@ class OptionRunner:
 
     def _after(self, game, pid, a):
         p = game.players[pid]
-        h = p.heading if a == STRAIGHT else (p.heading + (3 if a == TURN_LEFT else 1)) % 4
+        if a == STRAIGHT:
+            h = p.heading
+        elif a == TURN_LEFT:
+            h = (p.heading + 3) % 4
+        else:
+            h = (p.heading + 1) % 4
         return h, (p.pos[0] + int(DIRS[h, 0]), p.pos[1] + int(DIRS[h, 1]))
 
     def _lag_safe(self, game, pid, a):
-        """Backstop for every move: don't end up facing a wall or my own trail
-        from right next to it, where the next turn landing late is fatal."""
         if not LAG_GUARD or a not in (STRAIGHT, TURN_LEFT, TURN_RIGHT):
             return a
         h, nxt = self._after(game, pid, a)
@@ -400,7 +330,7 @@ class OptionRunner:
             if self._late_turn_fatal(game, pid, h, nxt):
                 continue
             d = int(np.abs(own - np.array(nxt)).sum(1).min()) if len(own) else 0
-            leaves = on_land and game.owner[nxt] != pid  # don't let the backstop walk me off my land
+            leaves = on_land and game.owner[nxt] != pid
             key = (leaves, d)
             if best_key is None or key < best_key:
                 best, best_key = t, key
@@ -409,7 +339,6 @@ class OptionRunner:
         return best
 
     def _step_inside(self, game, pid):
-        """One safe step that stays on my land (used when an option has nothing to do)."""
         self.done = True
         for a in ORDER:
             if game.is_safe(pid, a) and game.owner[game.next_cell(pid, a)[0]] == pid:
@@ -418,12 +347,11 @@ class OptionRunner:
         self.notes.append("no safe move stays on my land: stepping out")
         return opts[0] if opts else STRAIGHT
 
-    # -- main -------------------------------------------------------------------
-    def act(self, game: SplixGame, pid: int) -> int | None:
+    def act(self, game, pid):
         a = self._act(game, pid)
         return a if a is None else self._lag_safe(game, pid, a)
 
-    def _act(self, game: SplixGame, pid: int) -> int | None:
+    def _act(self, game, pid):
         if self.done:
             return None
         p = game.players[pid]
@@ -433,7 +361,7 @@ class OptionRunner:
         at_home = bool(game.owner[p.pos] == pid)
         if not at_home:
             self.left_home = True
-        elif self.left_home:  # back on my land after a trip: the loop closed
+        elif self.left_home:
             self.done = True
             return None
         if self.steps >= MAX_OPTION_STEPS and at_home:
@@ -449,8 +377,11 @@ class OptionRunner:
                             (p.trail and escape_margin(game, pid, prey_key) <= self.threshold)):
             if self.phase != "home":
                 self.aborted = True
-                why = ("out too long" if self.steps > MAX_OPTION_STEPS else
-                       f"an enemy could reach my trail first (margin {escape_margin(game, pid, prey_key):.0f} <= cushion {self.threshold:.1f})")
+                if self.steps > MAX_OPTION_STEPS:
+                    why = "out too long"
+                else:
+                    margin = escape_margin(game, pid, prey_key)
+                    why = f"an enemy could reach my trail first (margin {margin:.0f} <= cushion {self.threshold:.1f})"
                 self.notes.append(f"turning back at trail {len(p.trail)}: {why}")
             return self._go_home(game, pid)
         if self.defend:
@@ -461,7 +392,7 @@ class OptionRunner:
                     self.notes.append(f"defend reflex: going for an enemy trail on my land "
                                       f"(it's {mine_d} tiles away, its owner is {home_d} from home)")
                 self.defended += 1
-                if not at_home:  # out on a plan: get home first, then cut it from my own land
+                if not at_home:
                     return self._go_home(game, pid)
                 a = bfs_first_action(game, pid, invader, (game.owner != pid) | (game.trail == pid), ORDER)
                 if a is not None and game.is_safe(pid, a):
@@ -474,19 +405,20 @@ class OptionRunner:
         if KILL_REFLEX and SAFE_ATTACK and at_home and self.kind not in ("attack", "break_out"):
             prey = self._race(game, pid)
             if prey is not None and int(np.abs(np.argwhere(prey[1]) - np.array(p.pos)).sum(1).min()) <= KILL_REACH:
-                self.kind, self.prey, self.phase, self.steps = "attack", prey, None, 1
+                self.kind = "attack"
+                self.prey = prey
+                self.phase = None
+                self.steps = 1
                 self.killer = True
         if CUT_REFLEX and at_home and self.phase is None and self.kind not in ("attack", "cut", "break_out"):
             plan = self._plan_cut(game, pid)
             if plan is not None:
-                # worth it only if it beats the strip I'd lay instead, per step of the trip
                 start, h, gain, line, key = plan
                 walk = int(abs(start[0] - p.pos[0]) + abs(start[1] - p.pos[1]))
                 strip = self._plan_strip(game, pid) if STRIPS else None
                 strip_rate = 0.0
                 if strip is not None:
-                    sh, sS, st, sL, sd = strip
-                    strip_rate = sL * sd / (sL + 2 * sd + abs(sS[0] - p.pos[0]) + abs(sS[1] - p.pos[1]))
+                    strip_rate = _strip_rate(strip, p.pos)
                 if gain / (len(line) + 1 + walk) >= strip_rate:
                     self.kind, self.cutting = "cut", plan
                 else:
@@ -494,9 +426,9 @@ class OptionRunner:
         if BREAK_OUT and at_home and self.phase is None and self.kind != "break_out":
             enc = enclosure(game, pid)
             if enc is not None:
-                self.kind, self.target, self.broke_out = "break_out", enc[1], True
-                # all my land is lost at the encloser's next loop anyway: accept
-                # more risk than usual to get out
+                self.kind = "break_out"
+                self.target = enc[1]
+                self.broke_out = True
                 self.threshold = min(self.base_threshold, BREAK_OUT_THRESHOLD)
         if STRIPS and at_home and self.phase is None and self.kind in ("loop", "open_loop", "safe_loop"):
             plan = self._plan_strip(game, pid)
@@ -510,23 +442,17 @@ class OptionRunner:
                     rate = gain / (len(line) + 1 + walk)
                     strip_rate = 0.0
                     if plan is not None:
-                        sh, sS, st, sL, sd = plan
-                        strip_rate = sL * sd / (sL + 2 * sd + abs(sS[0] - p.pos[0]) + abs(sS[1] - p.pos[1]))
+                        strip_rate = _strip_rate(plan, p.pos)
                     if rate > strip_rate:
                         self.kind, self.cutting = "cut", close
         if at_home and self.idle_guard and self.kind in ("home", "ambush", "attack") and self.phase is None \
                 and self._nothing_to_wait_for(game, pid):
-            # nothing to wait for or attack: expand instead of idling
             self.notes.append(f"idle guard: {self.kind} -> open_loop (budget {self._budget(game, pid):.0f})")
             self.kind = "open_loop"
             self.idled_off = True
         return getattr(self, "_opt_" + self.kind)(game, pid, at_home)
 
-    def _nothing_to_wait_for(self, game, pid) -> bool:
-        """Waiting only pays when an enemy could come within reach soon: with
-        room for a real strip (budget >= IDLE_BUDGET) and no enemy trail in
-        view to go for, expand instead. IDLE_BUDGET = None: wait whenever
-        anyone is on screen (the old rule)."""
+    def _nothing_to_wait_for(self, game, pid):
         if IDLE_BUDGET is None:
             return not self._threat_near(game, pid)
         enemy_trail = (game.trail != EMPTY) & (game.trail != pid)
@@ -536,23 +462,17 @@ class OptionRunner:
                 return False
         return self._budget(game, pid) >= IDLE_BUDGET
 
-    def _threat_near(self, game, pid, radius: int = VIEW) -> bool:
+    def _threat_near(self, game, pid, radius=VIEW):
         p = game.players[pid]
         reach = _enemy_reach(game, pid, np.array([p.pos], dtype=np.int64))
         enemy_trail = (game.trail != EMPTY) & (game.trail != pid)
         if enemy_trail.any():
             d = int(np.abs(np.argwhere(enemy_trail) - np.array(p.pos)).sum(1).min())
             if d <= VIEW:
-                return True  # something to attack
+                return True
         return reach is not None and reach <= radius
 
     def _invasion(self, game, pid, at_home):
-        """Enemy trail cells on my land worth going for, or None.
-
-        A trail across my land is either a free kill or a big land grab
-        against me. Go for it when it is close (DEFEND_RADIUS) or when I can
-        win the race: my way to it (home first, if I'm out) is shorter than
-        its owner's way back to their own land."""
         own = game.owner == pid
         invader = (game.trail != EMPTY) & (game.trail != pid) & own
         p = game.players[pid]
@@ -579,7 +499,7 @@ class OptionRunner:
             their_land = np.argwhere(game.owner == q.pid)
             home_d = int(np.abs(their_land - np.array(q.pos)).sum(1).min()) if len(their_land) else 99
             if DEFEND_RACE_ONLY:
-                ok = mine_d + DEFEND_SLACK <= home_d  # I get there before it can close its loop
+                ok = mine_d + DEFEND_SLACK <= home_d
             else:
                 ok = mine_d <= DEFEND_RADIUS or mine_d <= home_d + 2
             if ok:
@@ -587,20 +507,6 @@ class OptionRunner:
                 self.defend_race = (mine_d, home_d)
         return worth if worth.any() else None
 
-    def _defend_old(self, game, pid):  # kept for reference; replaced by _invasion
-        own = game.owner == pid
-        invader = (game.trail != EMPTY) & (game.trail != pid) & own
-        if not invader.any():
-            return None
-        p = game.players[pid]
-        cells = np.argwhere(invader)
-        if int(np.abs(cells - np.array(p.pos)).sum(1).min()) > DEFEND_RADIUS:
-            return None
-        # stay on my land all the way (enemy trail cells on my land are the goal)
-        a = bfs_first_action(game, pid, invader, ~own | (game.trail == pid), ORDER)
-        return a if a is not None and game.is_safe(pid, a) else None
-
-    # -- the options -----------------------------------------------------------
     def _plan_adaptive(self, game, pid):
         p = game.players[pid]
         scores = [_open_space(game, pid, h) for h in range(4)]
@@ -611,13 +517,15 @@ class OptionRunner:
         side_run = _free_run(game, pid, left_h if turn == TURN_LEFT else right_h)
         if self.kind == "open_loop":
             out = int(np.clip(0.6 * run, 3, 14))
-        else:  # safe_loop: stay ahead of the nearest enemy
+        else:
             heads = _enemy_heads(game, pid)
             e = int(np.abs(heads - np.array(p.pos)).sum(1).min()) if len(heads) else 99
             out = int(np.clip((e - 4) // 2, 2, 10))
             out = min(out, max(2, int(0.6 * run)))
         side = int(np.clip(min(0.8 * out, max(3, 0.6 * side_run)), 2, 10))
-        self.kind, self.params, self.face = "loop", [out, side, turn], d
+        self.kind = "loop"
+        self.params = [out, side, turn]
+        self.face = d
 
     def _opt_open_loop(self, game, pid, at_home):
         self._plan_adaptive(game, pid)
@@ -626,26 +534,27 @@ class OptionRunner:
     _opt_safe_loop = _opt_open_loop
 
     def _opt_steal_edge(self, game, pid, at_home):
-        """A short, wide loop into the enemy land next to mine: in 3-4 tiles,
-        along the border, back. Prefers land that was just taken from me."""
         lost = _recently_lost(game, pid)
         scores = [_enemy_edge(game, pid, h, lost) for h in range(4)]
         d = int(np.argmax(scores))
-        if scores[d] <= 3:  # no enemy land worth biting nearby: a small safe loop instead
+        if scores[d] <= 3:
             self.kind = "safe_loop"
             return self._opt_open_loop(game, pid, at_home)
         left_h, right_h = (d + 3) % 4, (d + 1) % 4
-        turn = TURN_LEFT if _enemy_edge(game, pid, left_h, lost) >= _enemy_edge(game, pid, right_h, lost) else TURN_RIGHT
-        self.kind, self.params, self.face = "loop", [4, 7, turn], d
+        if _enemy_edge(game, pid, left_h, lost) >= _enemy_edge(game, pid, right_h, lost):
+            turn = TURN_LEFT
+        else:
+            turn = TURN_RIGHT
+        self.kind = "loop"
+        self.params = [4, 7, turn]
+        self.face = d
         return self._opt_loop(game, pid, at_home)
 
     def _opt_loop(self, game, pid, at_home):
         out, side, turn = self.params
         p = game.players[pid]
-        if at_home:  # leave on the side away from enemies (or toward the chosen direction)
+        if at_home:
             if NO_DOOMED_LOOPS and self._budget(game, pid) < MIN_LOOP:
-                # the safety rule would turn me back after a step or two, leaving a
-                # 1-tile bump: stay in and decide again
                 return self._step_inside(game, pid)
             outside = (game.owner != pid) & (game.trail < 0)
             if self.face is not None:
@@ -657,10 +566,10 @@ class OptionRunner:
                     return self._checked(game, pid, a)
             return self._checked(game, pid, self._route(game, pid, outside, np.zeros_like(outside)))
         if self.phase is None and self.face is not None and p.heading != self.face:
-            diff = (self.face - p.heading) % 4  # turn to face the chosen direction first
+            diff = (self.face - p.heading) % 4
             if not p.trail or len(p.trail) <= 2:
                 return self._checked(game, pid, TURN_RIGHT if diff in (1, 2) else TURN_LEFT)
-        if self.phase is None:  # first tile outside: plan the rectangle from here
+        if self.phase is None:
             out, side = self._fit_budget(game, pid, out, side)
             self.params = [out, side, turn]
             self.phase, self.left = "out", out - 1
@@ -684,13 +593,10 @@ class OptionRunner:
         if reach is None:
             if UNSEEN_REACH is None:
                 return 99.0
-            reach = UNSEEN_REACH  # nobody known -- but someone could be just off screen
+            reach = UNSEEN_REACH
         return BUDGET_SHARE * (reach - self.threshold)
 
     def _hugging_turn(self, game, pid, side, turn):
-        """Turn the side leg toward my land, so the loop lies flush along the
-        edge instead of jutting out past a corner: of the two turns, the one
-        whose end is closer to home (the default on a tie)."""
         p = game.players[pid]
         own = np.argwhere(game.owner == pid)
         if not len(own):
@@ -707,7 +613,6 @@ class OptionRunner:
         return best
 
     def _fit_budget(self, game, pid, out, side):
-        """Shrink a loop (keeping its shape) so it fits the time before an enemy could arrive."""
         p = game.players[pid]
         reach = _enemy_reach(game, pid, np.array([p.pos], dtype=np.int64))
         if reach is None:
@@ -715,19 +620,15 @@ class OptionRunner:
         budget = BUDGET_SHARE * (reach - self.threshold)
         if out + side <= budget:
             return out, side
-        # Same perimeter, as close to square as fits: a square captures the most
-        # land per tile of exposed trail; thin strips capture almost nothing.
         b = int(max(0.0, budget))
         side2 = min(side, max(2, b // 2))
         return min(out, max(2, b - side2)), side2
 
     def _opt_break_out(self, game, pid, at_home):
-        """Cut a strip through the enclosing land to the open, then go home:
-        the capture joins my land to the outside, so it's no longer a hole."""
         p = game.players[pid]
         if at_home and self.phase is None:
             if self._budget(game, pid) < 1:
-                return self._step_inside(game, pid)  # the encloser is right here: wait for a gap
+                return self._step_inside(game, pid)
             self.phase = "go"
         if self.phase == "go":
             if self.target[p.pos]:
@@ -736,12 +637,6 @@ class OptionRunner:
         return self._go_home(game, pid)
 
     def _plan_strip(self, game, pid):
-        """(h, start S, turn, length L, depth d) for the best strip, or None.
-
-        Every straight stretch of my edge in view is a candidate. Score: new
-        land per step of the trip (walk to the start + out + along + back),
-        times how compact my land is afterwards (area / bounding box, squared),
-        so strips that fill notches beat ones that stretch a peninsula."""
         p = game.players[pid]
         n = game.size
         own = game.owner == pid
@@ -752,7 +647,7 @@ class OptionRunner:
         me = np.array(p.pos)
         enemy_on_screen = len(_enemy_heads(game, pid)) > 0
         enemy_known = _enemy_reach(game, pid, np.array([p.pos], dtype=np.int64)) is not None
-        R = max(VIEW, STRIP_WINDOW)  # edges this far away count too (walking there is on my land)
+        R = max(VIEW, STRIP_WINDOW)
         r0, r1 = max(0, me[0] - R), min(n, me[0] + R + 1)
         c0, c1 = max(0, me[1] - R), min(n, me[1] + R + 1)
         local = own[r0:r1, c0:c1]
@@ -760,13 +655,10 @@ class OptionRunner:
             return None
         lc = np.argwhere(local) + np.array([r0, c0])
         if GLOBAL_FILL:
-            lc = np.argwhere(own)  # judge compactness on my whole territory, not just around me
+            lc = np.argwhere(own)
         area0 = len(lc)
         inside = None
         if STRIP_SKIP_HOLES:
-            # holes in my land (often an enemy sitting inside it): don't nibble at
-            # them with strips next to their owner; grow outward, and leave
-            # enclosed enemy land to the cut
             from scipy.ndimage import binary_fill_holes
             inside = binary_fill_holes(own) & ~own
         lo0, hi0 = lc.min(0), lc.max(0)
@@ -781,18 +673,19 @@ class OptionRunner:
         for h in range(4):
             dr, dc = int(DIRS[h, 0]), int(DIRS[h, 1])
             nb_in = (rr + dr >= 0) & (rr + dr < n) & (cc + dc >= 0) & (cc + dc < n)
-            nb_own = np.roll(own, (-dr, -dc), axis=(0, 1)) & nb_in  # own[r + dr, c + dc]
+            nb_own = np.roll(own, (-dr, -dc), axis=(0, 1)) & nb_in
             frontier = own & nb_in & ~nb_own & window
             if not frontier.any():
                 continue
-            axis = 1 if dr != 0 else 0  # position along the edge: column for vertical h, row otherwise
+            axis = 1 if dr != 0 else 0
             cells = np.argwhere(frontier)
             for fixed in np.unique(cells[:, 1 - axis]):
                 along = np.sort(cells[cells[:, 1 - axis] == fixed][:, axis])
                 runs, start = [], along[0]
                 for a, b in zip(along[:-1], along[1:]):
                     if b != a + 1:
-                        runs.append((start, a)); start = b
+                        runs.append((start, a))
+                        start = b
                 runs.append((start, along[-1]))
                 for lo, hi in runs:
                     L = int(hi - lo + 1)
@@ -803,32 +696,30 @@ class OptionRunner:
                     if L > cap:
                         lo, hi = (lo, lo + cap - 1) if near_lo else (hi - cap + 1, hi)
                         L = cap
-                    # depth: the band is the same rectangle whichever end the trip starts from
                     S_lo = (int(fixed), int(lo)) if axis == 1 else (int(lo), int(fixed))
                     p_lo = (0, 1) if axis == 1 else (1, 0)
                     d = 0
                     for k in range(1, d_cap + 1):
                         band = [(S_lo[0] + k * dr + j * p_lo[0], S_lo[1] + k * dc + j * p_lo[1]) for j in range(L)]
-                        # one tile off the wall, so the far turn can land late
-                        if not all(1 <= x < n - 1 and 1 <= y < n - 1 for x, y in band) or any(busy[x, y] for x, y in band):
+                        if not all(1 <= x < n - 1 and 1 <= y < n - 1 for x, y in band):
+                            break
+                        if any(busy[x, y] for x, y in band):
                             break
                         d = k
                     if d < 2:
                         continue
                     if inside is not None and inside[S_lo[0] + dr, S_lo[1] + dc]:
-                        continue  # this edge faces a hole in my land
+                        continue
                     far_lo = (S_lo[0] + d * dr + (L - 1) * p_lo[0], S_lo[1] + d * dc + (L - 1) * p_lo[1])
                     lo1 = np.minimum(np.minimum(lo0, S_lo), far_lo)
                     hi1 = np.maximum(np.maximum(hi0, S_lo), far_lo)
                     corners = np.array([S_lo, far_lo])
                     band_lo, band_hi = corners.min(0), corners.max(0)
-                    gained = L * d - int(np.count_nonzero(own[band_lo[0] : band_hi[0] + 1, band_lo[1] : band_hi[1] + 1]))
+                    band_own = own[band_lo[0] : band_hi[0] + 1, band_lo[1] : band_hi[1] + 1]
+                    gained = L * d - int(np.count_nonzero(band_own))
                     if gained < 4:
                         continue
                     fill = (area0 + gained) / float(np.prod(hi1 - lo1 + 1))
-                    # Start from either end. If my land already borders the far end of the
-                    # band, the trip ends by running into it: no trail back along that side
-                    # (out of a corner, a player goes along the open side, not beside their land).
                     for s_along, step in ((int(lo), 1), (int(hi), -1)):
                         S = (int(fixed), s_along) if axis == 1 else (s_along, int(fixed))
                         pdir = (0, step) if axis == 1 else (step, 0)
@@ -837,14 +728,16 @@ class OptionRunner:
                         closes = STRIP_USE_CORNERS and all(0 <= x < n and 0 <= y < n and own[x, y] for x, y in beyond)
                         options = [(h, S, ph, L, d, d + L + (0 if closes else d))]
                         if STRIP_USE_CORNERS:
-                            # out of a corner: if my land runs alongside the start side of the band
-                            # (touching it, or up to CORNER_GAP tiles away -- the gap gets taken
-                            # too), leave from that land at the band's far edge and run along it:
-                            # two sides of trail instead of three
                             for g in range(0, CORNER_GAP + 1):
-                                side = [(S[0] + k * dr - (g + 1) * pdir[0], S[1] + k * dc - (g + 1) * pdir[1]) for k in range(1, d + 1)]
-                                gap = [(S[0] + k * dr - j * pdir[0], S[1] + k * dc - j * pdir[1]) for k in range(1, d + 1) for j in range(1, g + 1)]
-                                if not all(0 <= x < n and 0 <= y < n for x, y in side + gap) or any(busy[x, y] for x, y in gap):
+                                side = []
+                                gap = []
+                                for k in range(1, d + 1):
+                                    side.append((S[0] + k * dr - (g + 1) * pdir[0], S[1] + k * dc - (g + 1) * pdir[1]))
+                                    for j in range(1, g + 1):
+                                        gap.append((S[0] + k * dr - j * pdir[0], S[1] + k * dc - j * pdir[1]))
+                                if not all(0 <= x < n and 0 <= y < n for x, y in side + gap):
+                                    break
+                                if any(busy[x, y] for x, y in gap):
                                     break
                                 if all(own[x, y] for x, y in side):
                                     options.append((ph, side[-1], (h + 2) % 4, d + 1, L + g, L + g + d))
@@ -852,47 +745,48 @@ class OptionRunner:
                         for h1, S1, turn_to, side_len, out_len, trail in options:
                             if (SAFE_STRIPS or (SAFE_STRIPS_ON_SCREEN and enemy_on_screen)
                                     or (SAFE_STRIPS_KNOWN and enemy_known)) and trail > budget:
-                                continue  # the trail would be out longer than an enemy needs to get here
+                                continue
                             walk = int(np.abs(np.array(S1) - me).sum())
                             if walk > STRIP_MAX_WALK:
                                 continue
-                            score = gained / (trail * (1 + STRIP_EXPOSURE_WEIGHT) + STRIP_WALK_WEIGHT * walk) * fill * fill
+                            cost = trail * (1 + STRIP_EXPOSURE_WEIGHT) + STRIP_WALK_WEIGHT * walk
+                            score = gained / cost * fill * fill
                             if score > best_score:
                                 turn = TURN_RIGHT if turn_to == (h1 + 1) % 4 else TURN_LEFT
                                 best, best_score = (h1, S1, turn, side_len, out_len), score
         return best
 
     def _opt_strip(self, game, pid, at_home):
-        h, S, turn, L, d = self.strip
+        h, start, turn, side_len, out_len = self.strip
         p = game.players[pid]
         if at_home:
             if self.phase not in (None, "to_start"):
                 return self._go_home(game, pid)
             self.phase = "to_start"
-            T = (S[0] + int(DIRS[h, 0]), S[1] + int(DIRS[h, 1]))
+            T = (start[0] + int(DIRS[h, 0]), start[1] + int(DIRS[h, 1]))
             goal = np.zeros_like(game.owner, dtype=bool)
             goal[T] = True
             blocked = game.owner != pid
-            for side in ((h + 1) % 4, (h + 3) % 4):  # step out from S itself, facing h
+            for side in ((h + 1) % 4, (h + 3) % 4):
                 x, y = T[0] + int(DIRS[side, 0]), T[1] + int(DIRS[side, 1])
                 if 0 <= x < game.size and 0 <= y < game.size:
                     blocked[x, y] = True
             blocked[T] = False
             blocked |= game.trail == pid
-            if tuple(p.pos) == tuple(S) and self._budget(game, pid) < max(MIN_LOOP, d + 2):
-                return self._step_inside(game, pid)  # at the start, but it's no longer safe here: decide again
+            if tuple(p.pos) == tuple(start) and self._budget(game, pid) < max(MIN_LOOP, out_len + 2):
+                return self._step_inside(game, pid)
             a = bfs_first_action(game, pid, goal, blocked, ORDER)
-            if a is None or self.steps > STRIP_MAX_WALK + 5:  # can't get there: an ordinary loop instead
+            if a is None or self.steps > STRIP_MAX_WALK + 5:
                 self.kind = "open_loop"
                 return self._opt_open_loop(game, pid, at_home)
             return self._checked(game, pid, a)
-        if self.phase == "to_start":  # first tile out
-            self.phase, self.left = "out", d - 1
+        if self.phase == "to_start":
+            self.phase, self.left = "out", out_len - 1
         if self.phase == "out":
             if self.left > 0 and not (LAG_GUARD and self._late_turn_fatal(game, pid)):
                 self.left -= 1
                 return self._checked(game, pid, STRAIGHT)
-            self.phase, self.left = "side", L - 2  # the corner tile and the turn's own tile are the first two
+            self.phase, self.left = "side", side_len - 2
             return self._checked(game, pid, turn)
         if self.phase == "side":
             if self.left > 0 and not (LAG_GUARD and self._late_turn_fatal(game, pid)):
@@ -900,8 +794,7 @@ class OptionRunner:
                 return self._checked(game, pid, STRAIGHT)
         return self._go_home(game, pid)
 
-    def _land_alarm(self, game, pid) -> bool:
-        """Has my tile count dropped lately with nothing in view to explain it?"""
+    def _land_alarm(self, game, pid):
         count = getattr(game, "land_count", None)
         if count is None:
             count = int(np.count_nonzero(game.owner == pid))
@@ -915,19 +808,17 @@ class OptionRunner:
             hist.append((clock, count))
         del hist[: max(0, len(hist) - ALARM_WINDOW)]
         if clock % 10 == 0:
-            self._other_land(game, pid)  # keep the growth snapshots current
+            self._other_land(game, pid)
         if len(hist) < 2 or max(c for _, c in hist) - count < ALARM_TILES:
             return False
         if self._invasion(game, pid, True) is not None or len(_enemy_heads(game, pid)):
-            return False  # the taker is in view: the defend reflex and the safety rule have it
+            return False
         if clock - mem.get("patrol_t", -10**9) < ALARM_COOLDOWN:
             return False
         mem["patrol_t"] = clock
         return True
 
     def _other_land(self, game, pid):
-        """Land that isn't mine, as far as I know it: what I've seen, plus the
-        minimap (which shows land but not whose). Snapshots kept for growth."""
         own = game.owner == pid
         land = game.owner != EMPTY
         hint = getattr(game, "land_hint", None)
@@ -945,11 +836,7 @@ class OptionRunner:
         return other, other & ~old
 
     def _opt_patrol(self, game, pid, at_home):
-        """Walk over my land to where it's likely being taken, out of view:
-        border where other land has grown toward me lately, else border that
-        other land touches, else just my land out of view."""
         from scipy.ndimage import binary_dilation
-
         p = game.players[pid]
         if not at_home or self.steps > PATROL_STEPS:
             return self._go_home(game, pid) if not at_home else self._step_inside(game, pid)
@@ -963,8 +850,14 @@ class OptionRunner:
             approaching = far & binary_dilation(grown, iterations=3)
             touching = far & binary_dilation(other, iterations=1)
             self.target = next((m for m in (approaching, touching, far) if m.any()), None)
-            self.patrol_kind = ("approaching" if approaching.any() else "touching" if touching.any() else "inside") \
-                if self.target is not None else None
+            if self.target is None:
+                self.patrol_kind = None
+            elif approaching.any():
+                self.patrol_kind = "approaching"
+            elif touching.any():
+                self.patrol_kind = "touching"
+            else:
+                self.patrol_kind = "inside"
         if self.target is None or self.target[p.pos]:
             return self._step_inside(game, pid)
         a = bfs_first_action(game, pid, self.target, ~own | (game.trail == pid), ORDER)
@@ -973,16 +866,13 @@ class OptionRunner:
         return a
 
     def _plan_close(self, game, pid):
-        """Best straight line across a dent in my land, as (start, h, gain, line, None)."""
         from scipy.ndimage import binary_fill_holes, label
-
         p = game.players[pid]
         n = game.size
         budget = self._budget(game, pid)
         if budget < MIN_LOOP:
             return None
         me = np.array(p.pos)
-        # lines: within view. Captures: over the wider window.
         R = max(VIEW, CLOSE_WINDOW)
         r0, r1 = max(0, me[0] - R), min(n, me[0] + R + 1)
         c0, c1 = max(0, me[1] - R), min(n, me[1] + R + 1)
@@ -997,18 +887,14 @@ class OptionRunner:
                     busy[q.pos[0] - r0, q.pos[1] - c0] = True
                 for cell in [q.pos] + ([q.trail[0]] if q.trail else []):
                     heads.append((cell[0] - r0, cell[1] - c0))
-        vr0, vr1 = max(0, me[0] - VIEW) - r0, min(n, me[0] + VIEW + 1) - r0  # the view, in window coordinates
+        vr0, vr1 = max(0, me[0] - VIEW) - r0, min(n, me[0] + VIEW + 1) - r0
         vc0, vc1 = max(0, me[1] - VIEW) - c0, min(n, me[1] + VIEW + 1) - c0
-        # the whole line is exposed: it must fit in about twice the budget
-        # (halfway across, either end is equally close)
         max_len = int(min(MAX_CLOSE, CLOSE_BUDGET_FACTOR * budget))
         H, W = own.shape
         best, best_rate = None, 0.0
         def on_screen(cell):
             return vr0 <= cell[0] < vr1 and vc0 <= cell[1] < vc1
-
         for axis in (0, 1):
-            # lines start on screen (the screen moves along as I cross); their far end can be off it
             for k in range(vr0, vr1) if axis == 0 else range(vc0, vc1):
                 row = own[k, :] if axis == 0 else own[:, k]
                 idx = np.flatnonzero(row)
@@ -1032,13 +918,16 @@ class OptionRunner:
                     enclosed = binary_fill_holes(mask) & ~mask
                     if enclosed.any() and heads:
                         labels, _ = label(enclosed)
-                        prot = {labels[x + dx, y + dy] for x, y in heads for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
-                                if 0 <= x + dx < H and 0 <= y + dy < W}
+                        prot = set()
+                        for x, y in heads:
+                            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                                if 0 <= x + dx < H and 0 <= y + dy < W:
+                                    prot.add(labels[x + dx, y + dy])
                         prot.discard(0)
                         if prot:
                             enclosed &= ~np.isin(labels, list(prot))
                     gain = int(np.count_nonzero(enclosed)) + gap
-                    if gain < 2 * gap + 4:  # a line that takes little more than itself isn't a dent
+                    if gain < 2 * gap + 4:
                         continue
                     ends = [e for e in (end_a, end_b) if on_screen(e)] or [end_a, end_b]
                     ends = [(x + r0, y + c0) for x, y in ends]
@@ -1047,37 +936,27 @@ class OptionRunner:
                     other = ends[1] if start == ends[0] else ends[0]
                     walk = int(abs(start[0] - me[0]) + abs(start[1] - me[1]))
                     rate = gain / (gap + 1 + walk)
-                    if rate > best_rate and FAILED_LINE_MEMORY:
-                        h_try = [i for i in range(4) if (int(np.sign(other[0] - start[0])), int(np.sign(other[1] - start[1])))
-                                 == (int(DIRS[i, 0]), int(DIRS[i, 1]))][0]
-                        if _bad_line(game, pid, start, h_try):
-                            continue
                     if rate > best_rate:
-                        h = [i for i in range(4) if (int(np.sign(other[0] - start[0])), int(np.sign(other[1] - start[1])))
-                             == (int(DIRS[i, 0]), int(DIRS[i, 1]))][0]
+                        h = heading_towards(start, other)
+                        if FAILED_LINE_MEMORY and _bad_line(game, pid, start, h):
+                            continue
                         line = [(x + r0, y + c0) for x, y in cells]
                         if start != ends[0]:
                             line = line[::-1]
                         best, best_rate = (start, h, gain, line, None), rate
         return best
 
-    def _line_safe(self, game, pid, cells) -> bool:
-        """Could any enemy, seen or remembered, reach a tile of this line before I'm across it?"""
+    def _line_safe(self, game, pid, cells):
         line = np.array(cells, dtype=np.int64).reshape(-1, 2)
         reach = _enemy_reach(game, pid, line)
         return reach is None or reach - self.threshold > len(cells) + 1
 
-    def _line_safe_except(self, game, pid, cells, owner) -> bool:
-        """_line_safe, not counting the cut's own target (its race is checked separately)."""
+    def _line_safe_except(self, game, pid, cells, owner):
         line = np.array(cells, dtype=np.int64).reshape(-1, 2)
         reach = _enemy_reach(game, pid, line, exclude=getattr(owner, "key", owner.pid))
         return reach is None or reach - self.threshold > len(cells) + 1
 
-    def _may_cross(self, game, pid, cells) -> bool:
-        """Can a line over these cells be crossed safely, given whose land it runs over?
-        On their own land an owner can cut my trail at no risk: only when that owner
-        is on screen and needs longer to reach the line than I need to cross it.
-        Owners I can't see: at most 2 of their tiles."""
+    def _may_cross(self, game, pid, cells):
         owners = {int(game.owner[c]) for c in cells} - {EMPTY, pid}
         if not owners:
             return True
@@ -1086,7 +965,6 @@ class OptionRunner:
         for o in owners:
             q = game.players[o] if 0 <= o < len(game.players) else None
             if q is None or not q.alive or max(abs(q.pos[0] - me[0]), abs(q.pos[1] - me[1])) > VIEW:
-                # not on screen (or not a player I know): I can't tell where they are
                 if sum(1 for c in cells if game.owner[c] == o) > 2:
                     return False
                 continue
@@ -1097,14 +975,11 @@ class OptionRunner:
 
     def _plan_cut(self, game, pid):
         from .opponents.bots import plan_cut
-
-        def winnable(line, q):  # the owner needs longer to reach the line than I need to cross it
+        def winnable(line, q):
             d = int(np.abs(np.array(line) - np.array(q.pos)).sum(1).min())
             return d > len(line) + 1 + CUT_SLACK
-
         def winnable_and_safe(line, q):
             return winnable(line, q) and (not LINE_REACH_CHECK or self._line_safe_except(game, pid, line, q))
-
         plan = plan_cut(game, pid, reach=VIEW, ok=winnable_and_safe)
         if plan is None or (FAILED_LINE_MEMORY and _bad_line(game, pid, plan[0], plan[1])):
             return None
@@ -1117,15 +992,12 @@ class OptionRunner:
         return self.cutting
 
     def _cut_race_ok(self, game, pid, at_start=False):
-        """Can the patch's owner reach my line before I'm across it?"""
         start, h, gain, line, key = self.cutting
         q = next((q for q in game.players if q.alive and getattr(q, "key", q.pid) == key), None)
         if q is None:
             return True
         p = game.players[pid]
         cells = np.array(line if at_start else [*p.trail, p.pos, *line[len(p.trail):]], dtype=np.int64).reshape(-1, 2)
-        # the race starts when I step off my land (the walk to the start is on it,
-        # and this is re-checked every step of the walk)
         left = len(line) + 1 - (0 if at_start else len(p.trail))
         d = int(np.abs(cells - np.array(q.pos)).sum(1).min())
         return d > left + CUT_SLACK
@@ -1137,17 +1009,17 @@ class OptionRunner:
             if self.phase not in (None, "to_start"):
                 return self._go_home(game, pid)
             if not self._cut_race_ok(game, pid, at_start=True) or self.steps > 60:
-                return self._step_inside(game, pid)  # the owner came close: not now
+                return self._step_inside(game, pid)
             if key is None and self._budget(game, pid) < (len(line) + 1) / 2:
-                return self._step_inside(game, pid)  # closing a dent: someone came closer while I walked
+                return self._step_inside(game, pid)
             if LINE_REACH_CHECK and key is None and not self._line_safe(game, pid, line):
-                return self._step_inside(game, pid)  # someone could now reach the line before I'm across
+                return self._step_inside(game, pid)
             self.phase = "to_start"
             T = (start[0] + int(DIRS[h, 0]), start[1] + int(DIRS[h, 1]))
             goal = np.zeros_like(game.owner, dtype=bool)
             goal[T] = True
             blocked = game.owner != pid
-            for side in ((h + 1) % 4, (h + 3) % 4):  # step out from the start cell itself, facing across
+            for side in ((h + 1) % 4, (h + 3) % 4):
                 x, y = T[0] + int(DIRS[side, 0]), T[1] + int(DIRS[side, 1])
                 if 0 <= x < game.size and 0 <= y < game.size:
                     blocked[x, y] = True
@@ -1158,8 +1030,6 @@ class OptionRunner:
                 return self._step_inside(game, pid)
             return self._checked(game, pid, a)
         self.phase = "across"
-        # straight on until back on my land -- but no further than the planned line:
-        # if the far end isn't mine any more, turn for home
         if p.heading == h and game.is_safe(pid, STRAIGHT) and len(p.trail) <= len(line):
             return STRAIGHT
         return self._go_home(game, pid)
@@ -1169,20 +1039,17 @@ class OptionRunner:
 
     def _opt_reclaim(self, game, pid, at_home):
         from .obs import cheap_land
-
         p = game.players[pid]
         if self.phase is None:
             from scipy.ndimage import binary_fill_holes
-
             own = game.owner == pid
             cheap = cheap_land(game, own, p.pos)
-            # enemy pockets enclosed by my land are cheap too: one short trip fills them
             pockets = binary_fill_holes(own) & ~own & (game.owner != EMPTY)
             r, c = p.pos
             near = np.zeros_like(own)
             near[max(0, r - VIEW) : r + VIEW + 1, max(0, c - VIEW) : c + VIEW + 1] = True
             cheap = cheap | (pockets & near)
-            if not cheap.any():  # nothing cheap nearby: a small loop instead
+            if not cheap.any():
                 self.kind, self.params = "loop", [3, 3, TURN_LEFT]
                 return self._opt_loop(game, pid, at_home)
             self.target, self.phase = cheap, "go"
@@ -1193,7 +1060,6 @@ class OptionRunner:
         return self._go_home(game, pid)
 
     def _race(self, game, pid):
-        """The closest enemy trail I can cut first, as (key, cells), or None."""
         p = game.players[pid]
         me = np.array(p.pos)
         mine = np.array([*p.trail, p.pos], dtype=np.int64).reshape(-1, 2)
@@ -1232,7 +1098,6 @@ class OptionRunner:
         return self._step_inside(game, pid) if at_home else self._go_home(game, pid)
 
     def _opt_ambush(self, game, pid, at_home):
-        # wait on my land while an enemy is close: one step per decision
         if not at_home:
             return self._go_home(game, pid)
         if self.can_pause and enemy_near(game, pid, 8):
@@ -1241,19 +1106,11 @@ class OptionRunner:
         return self._step_inside(game, pid)
 
 
-# ---------------------------------------------------------------- env and actor
-import gymnasium as gym  # noqa: E402
+import gymnasium as gym
 
 
 class OptionsEnv(gym.Wrapper):
-    """SplixEnv where each action is an option (index into OPTIONS).
-
-    ``step`` runs the option to its end (or the episode's) and returns the
-    discounted sum of rewards; ``info["option_disc"]`` is gamma ** k for the
-    k steps it took, the discount to bootstrap with.
-    """
-
-    def __init__(self, env, gamma: float = 0.995, safety: float = 6.0, lag_slack: float = 30.0):
+    def __init__(self, env, gamma=0.995, safety=6.0, lag_slack=30.0):
         super().__init__(env)
         self.gamma = gamma
         self.safety = safety
@@ -1270,9 +1127,14 @@ class OptionsEnv(gym.Wrapper):
         base = self.env.unwrapped
         run = OptionRunner(int(option), self._rng, lag=getattr(base, "lag_prob", 0.0),
                            can_pause=getattr(base, "allow_pause", False), safety=self.safety, lag_slack=self.lag_slack)
-        total, disc, k = 0.0, 1.0, 0
-        obs, term, trunc, info = None, False, False, {}
-        base.lazy_obs = True  # full observation only once, when the plan ends
+        total = 0.0
+        disc = 1.0
+        k = 0
+        obs = None
+        term = False
+        trunc = False
+        info = {}
+        base.lazy_obs = True
         while True:
             a = run.act(base.game, 0)
             if a is None:
@@ -1292,37 +1154,28 @@ class OptionsEnv(gym.Wrapper):
         return obs, total, term, trunc, info
 
 
-def _land_count(game: SplixGame, pid: int) -> int:
-    c = getattr(game, "land_count", None)
-    return int(c) if c is not None else int(np.count_nonzero(game.owner == pid))
-
-
-def _map_land(game: SplixGame, pid: int) -> int:
-    """My land on my own map. Captures show up here at once; the server's tile
-    count (land_count) arrives a few moves late, so plans are judged by this."""
+def _map_land(game, pid):
     return int(np.count_nonzero(game.owner == pid))
 
 
-def _bad_line(game: SplixGame, pid: int, start, h) -> bool:
+def _bad_line(game, pid, start, h):
     mem = (getattr(game, "obs_memory", None) or {}).get(pid) or {}
     until = mem.get("bad_lines", {}).get((tuple(start), int(h)))
     return until is not None and int(getattr(game, "clock", game.t)) < until
 
 
-def client_view(game: SplixGame, pid: int, store: dict) -> SplixGame:
-    """The game as a real client knows it: land as last seen (tiles on screen
-    are updated, off-screen ones keep what I saw last), other players and their
-    trails only while on screen, anyone's land from the minimap, and my true
-    tile count (the server reports it). ``store`` keeps the belief between steps."""
+def client_view(game, pid, store):
     from .game import Player
-
     n = game.size
     me = game.players[pid]
     belief = store.get("owner")
     if belief is None or belief.shape != game.owner.shape:
         belief = store["owner"] = np.full_like(game.owner, EMPTY)
     r, c = me.pos
-    r0, r1, c0, c1 = max(0, r - VIEW), min(n, r + VIEW + 1), max(0, c - VIEW), min(n, c + VIEW + 1)
+    r0 = max(0, r - VIEW)
+    r1 = min(n, r + VIEW + 1)
+    c0 = max(0, c - VIEW)
+    c1 = min(n, c + VIEW + 1)
     belief[r0:r1, c0:c1] = game.owner[r0:r1, c0:c1]
     seen_t = store.get("seen_t")
     if seen_t is None or seen_t.shape != game.owner.shape:
@@ -1331,10 +1184,8 @@ def client_view(game: SplixGame, pid: int, store: dict) -> SplixGame:
     seen_t[r0:r1, c0:c1] = clock
     true_count = int(np.count_nonzero(game.owner == pid))
     if BELIEF_STALE:
-        # I think I own more than the server says I do: some land I haven't seen
-        # lately is gone. Don't count on any of it until I see it again.
         mine = belief == pid
-        land_now = game.owner != EMPTY  # what the minimap shows: land or not, never whose
+        land_now = game.owner != EMPTY
         snaps = store.setdefault("minimap", [])
         if not snaps or clock - snaps[-1][0] >= 10:
             snaps.append((clock, land_now.copy()))
@@ -1343,10 +1194,7 @@ def client_view(game: SplixGame, pid: int, store: dict) -> SplixGame:
         if int(np.count_nonzero(mine)) - true_count >= ALARM_TILES:
             stale = mine & (clock - seen_t > STALE_STEPS)
             if STALE_NEAR_GROWTH and stale.any():
-                # a rat's loop usually takes some empty tiles with mine: new land on the
-                # minimap next to my border points at where my missing tiles went
                 from scipy.ndimage import binary_dilation
-
                 grown = land_now & ~snaps[0][1]
                 near = stale & binary_dilation(grown, iterations=10)
                 if near.any():
@@ -1365,35 +1213,30 @@ def client_view(game: SplixGame, pid: int, store: dict) -> SplixGame:
         seen = q.alive and max(abs(q.pos[0] - r), abs(q.pos[1] - c)) <= VIEW
         if seen:
             players.append(q)
-            v.trail[game.trail == q.pid] = q.pid  # the server sends a visible player's whole trail
+            v.trail[game.trail == q.pid] = q.pid
         else:
             players.append(Player(pid=q.pid, pos=q.pos, heading=q.heading, alive=False))
     v.players = players
-    v.land_hint = game.owner != EMPTY  # the minimap: anyone's land, not whose
+    v.land_hint = game.owner != EMPTY
     v.land_count = true_count
     v.obs_memory = store.setdefault("memory", {})
     return v
 
 
 class OptionsActor:
-    """Plays an options agent tile by tile, so evaluate / watch / live / frozen
-    opponents can use it like any other actor."""
-
-    def __init__(self, agent, name: str = "options", deterministic: bool = True):
+    def __init__(self, agent, name="options", deterministic=True):
         self.agent = agent
         self.name = name
         self.deterministic = deterministic
         cfg = agent.options or {}
         self.safety = cfg.get("safety", 6.0)
         self.lag_slack = cfg.get("lag_slack", 30.0)
-        self.run: OptionRunner | None = None
+        self.run = None
         self.rng = np.random.default_rng(0)
-        self.chosen: list[int] = []
-        self.explain = False  # print one line per plan: what, how big, and why
-        # in simulation, plan from what a real client would know (see client_view);
-        # the live client builds that itself, so it turns this off
+        self.chosen = []
+        self.explain = False
         self.client_view = CLIENT_VIEW
-        self.view_store: dict = {}
+        self.view_store = {}
 
     def _explain(self, game, pid, option):
         r = self.run
@@ -1413,9 +1256,6 @@ class OptionsActor:
               f"on screen {len(_enemy_heads(game, pid))}", flush=True)
 
     def _judge_last_line(self, game, pid):
-        """A line (dent or cut) that took far less than planned -- my picture of my
-        far land was stale, or someone was standing in the region -- goes on a
-        cooldown, so I don't keep retrying it."""
         started = getattr(self, "line_started", None)
         self.line_started = None
         if started is None or not FAILED_LINE_MEMORY:
@@ -1423,12 +1263,15 @@ class OptionsActor:
         start, h, expected, count0 = started
         got = _map_land(game, pid) - count0
         if got < 0.3 * expected:
-            mem = game.obs_memory.setdefault(pid, {"seen": {}, "maps": []}) if getattr(game, "obs_memory", None) is not None else None
+            mem = None
+            if getattr(game, "obs_memory", None) is not None:
+                mem = game.obs_memory.setdefault(pid, {"seen": {}, "maps": []})
             if mem is not None:
                 clock = int(getattr(game, "clock", game.t))
                 mem.setdefault("bad_lines", {})[(tuple(start), int(h))] = clock + FAILED_LINE_COOLDOWN
                 if self.explain:
-                    print(f"[plan] that line took {got} of the {expected} planned: not trying it again for {FAILED_LINE_COOLDOWN} steps", flush=True)
+                    print(f"[plan] that line took {got} of the {expected} planned: "
+                          f"not trying it again for {FAILED_LINE_COOLDOWN} steps", flush=True)
 
     def _explain_progress(self, game, pid, kind0, finished):
         r = self.run
@@ -1448,15 +1291,14 @@ class OptionsActor:
             gained = _map_land(game, pid) - getattr(self, "land_at_start", _map_land(game, pid))
             print(f"[plan]   done: longest trail {self.trail_max}, land {gained:+d}", flush=True)
 
-    def reset(self, env, seed: int) -> None:
+    def reset(self, env, seed):
         self.run = None
         self.rng = np.random.default_rng(seed)
         self.view_store = {}
         self.line_started = None
 
-    def act(self, env, obs=None, pid: int = 0) -> int:
+    def act(self, env, obs=None, pid=0):
         from .obs import build_obs
-
         game = env.game
         if self.client_view:
             game = client_view(game, pid, self.view_store)
@@ -1467,7 +1309,6 @@ class OptionsActor:
                 self._explain_progress(game, pid, kind0, finished=a is None)
             if a is not None:
                 from .obs import update_memory
-
                 update_memory(game, pid, self.agent.obs_config)
                 return a
         self._judge_last_line(game, pid)
@@ -1477,7 +1318,9 @@ class OptionsActor:
         lag = float(getattr(game, "lag_estimate", 0.0))
         self.run = OptionRunner(option, self.rng, lag=lag, can_pause=getattr(env, "allow_pause", True),
                                 safety=self.safety, lag_slack=self.lag_slack)
-        self.trail_max, self.notes_shown, self.land_at_start = 0, 0, _map_land(game, pid)
+        self.trail_max = 0
+        self.notes_shown = 0
+        self.land_at_start = _map_land(game, pid)
         a = self.run.act(game, pid)
         if self.run.kind == "cut" and self.run.cutting is not None:
             self.line_started = (self.run.cutting[0], self.run.cutting[1], self.run.cutting[2], _map_land(game, pid))
@@ -1491,8 +1334,6 @@ class OptionsActor:
         return a
 
 
-def make_options_env(gamma: float = 0.995, safety: float = 6.0, lag_slack: float = 30.0, **env_kwargs):
-    """Picklable factory for vector envs."""
+def make_options_env(gamma=0.995, safety=6.0, lag_slack=30.0, **env_kwargs):
     from .env import SplixEnv
-
     return OptionsEnv(SplixEnv(**env_kwargs), gamma=gamma, safety=safety, lag_slack=lag_slack)

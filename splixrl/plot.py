@@ -1,15 +1,3 @@
-"""Learning curves from eval.csv files: mean over seeds with a 95% band.
-
-    python -m splixrl.plot --run "Dyna=runs/round0/dyna/seed*" \\
-        --run "Double DQN=runs/round0/ddqn/seed*" --run "PPO=runs/round0/ppo/seed*" \\
-        --metric win_rate --out plots/round0_win_rate.png
-
-One panel per opponent. Any algorithm whose training loop writes eval.csv
-with ``TrainingEvaluator`` can go on the same plot.
-"""
-
-from __future__ import annotations
-
 import argparse
 import csv
 import glob
@@ -18,8 +6,7 @@ from pathlib import Path
 import numpy as np
 
 
-def load_runs(pattern: str) -> list[dict[str, dict[int, float]]]:
-    """For each run dir matching the glob: {opponent: {step: value}} per metric row."""
+def load_runs(pattern):
     runs = []
     for d in sorted(glob.glob(pattern)):
         f = Path(d) / "eval.csv"
@@ -29,7 +16,7 @@ def load_runs(pattern: str) -> list[dict[str, dict[int, float]]]:
     return runs
 
 
-def curves(runs, metric: str, opponent: str):
+def curves(runs, metric, opponent):
     per_seed = []
     for rows in runs:
         pts = {int(r["step"]): float(r[metric]) for r in rows if r["opponent"] == opponent}
@@ -44,19 +31,16 @@ def curves(runs, metric: str, opponent: str):
     return np.array(steps), mean, ci, len(vals)
 
 
-def main(argv=None) -> None:
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", action="append", required=True, help='LABEL=GLOB of run directories')
     ap.add_argument("--metric", default="win_rate", help="win_rate, return, territory_frac, peak_territory, length, survival_rate, kills")
     ap.add_argument("--opponents", nargs="*", help="default: every opponent in the files")
     ap.add_argument("--out", default="plots/curves.png")
     args = ap.parse_args(argv)
-
     import matplotlib
-
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-
     series = []
     for spec in args.run:
         label, _, pattern = spec.partition("=")
