@@ -1,38 +1,28 @@
-from __future__ import annotations
-
-from collections import deque
-
 import numpy as np
 
-from ..game import DIRS, N_ACTIONS, SplixGame, turn
+from ..game import N_ACTIONS
 
 
 class Opponent:
-    """A fixed (non-learning) policy that controls one seat in the game.
-
-    Opponents read the game state directly. One object controls one player
-    for one episode; the env builds fresh objects every episode.
-    """
-
     name = "base"
 
-    def reset(self, game: SplixGame, pid: int, rng: np.random.Generator) -> None:
+    def reset(self, game, pid, rng):
         self.rng = rng
 
-    def act(self, game: SplixGame, pid: int) -> int:
+    def act(self, game, pid):
         raise NotImplementedError
 
 
-def safe_actions(game: SplixGame, pid: int) -> list[int]:
+def safe_actions(game, pid):
     return [a for a in range(N_ACTIONS) if game.is_safe(pid, a)]
 
 
-try:  # compiled BFS: bots path-find every step, and pure Python was ~40% of env time
+try:
     from numba import njit
-except ImportError:  # pragma: no cover - numba is optional
+except ImportError:
     njit = None
 
-_DR = np.array([-1, 0, 1, 0], dtype=np.int64)  # same order as game.DIRS (up, right, down, left)
+_DR = np.array([-1, 0, 1, 0], dtype=np.int64)
 _DC = np.array([0, 1, 0, -1], dtype=np.int64)
 
 
@@ -86,17 +76,12 @@ _bfs_fast = njit(cache=True)(_bfs_core) if njit is not None else _bfs_core
 
 
 def bfs_first_action(
-    game: SplixGame,
-    pid: int,
-    goal: np.ndarray,
-    blocked: np.ndarray,
-    order: list[int] | None = None,
-) -> int | None:
-    """First relative action on a shortest path from pid's head to any goal cell.
-
-    ``blocked`` cells are never entered. Returns None if no goal is reachable.
-    ``order`` sets the tie-break between equally short first moves.
-    """
+    game,
+    pid,
+    goal,
+    blocked,
+    order=None,
+):
     p = game.players[pid]
     order_arr = np.asarray(order if order is not None else range(N_ACTIONS), dtype=np.int64)
     a = _bfs_fast(p.pos[0], p.pos[1], p.heading, np.ascontiguousarray(goal, dtype=np.bool_),

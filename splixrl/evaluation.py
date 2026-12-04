@@ -1,17 +1,6 @@
-"""Evaluation shared by every algorithm.
-
-Same opponents, same seeds (episode i always uses seed ``seed + i``), greedy
-policies. Anything that can act is an "actor": a saved agent of any
-algorithm, or one of the bots playing in the agent's seat (that gives the
-random and rule-based baselines in the same table).
-"""
-
-from __future__ import annotations
-
 import csv
 import math
 from pathlib import Path
-from typing import Iterable, Sequence
 
 import numpy as np
 
@@ -40,29 +29,27 @@ EPISODE_FIELDS = (
 class Actor:
     name = "actor"
 
-    def reset(self, env: SplixEnv, seed: int) -> None:
+    def reset(self, env, seed):
         pass
 
-    def act(self, env: SplixEnv, obs) -> int:
+    def act(self, env, obs):
         raise NotImplementedError
 
 
 class AgentActor(Actor):
-    def __init__(self, agent, name: str = "agent", deterministic: bool = True):
+    def __init__(self, agent, name="agent", deterministic=True):
         self.agent = agent
         self.name = name
         self.deterministic = deterministic
 
-    def act(self, env, obs) -> int:
-        if self.agent.obs_config != env.obs_config:  # agent trained with other view settings
+    def act(self, env, obs):
+        if self.agent.obs_config != env.obs_config:
             obs = build_obs(env.game, 0, self.agent.obs_config)
         return int(self.agent.act(obs, deterministic=self.deterministic))
 
 
 class BotActor(Actor):
-    """A bot sitting in the agent's seat (player 0)."""
-
-    def __init__(self, spec: str):
+    def __init__(self, spec):
         self.spec = spec
         self.name = spec
 
@@ -70,30 +57,25 @@ class BotActor(Actor):
         self.bot = make_opponent(self.spec)
         self.bot.reset(env.game, 0, np.random.default_rng(seed + 7_777))
 
-    def act(self, env, obs) -> int:
+    def act(self, env, obs):
         return int(self.bot.act(env.game, 0))
 
 
-def make_actor(spec: str, device: str = "cpu", act_margin: float = 0.0) -> Actor:
-    """Bot name (``loop``, ``random`` ...) or path to a checkpoint (``frozen:`` optional)."""
+def make_actor(spec, device="cpu"):
     if spec.startswith("frozen:"):
         spec = spec[len("frozen:") :]
     if spec.partition("?")[0] in BOTS:
         return BotActor(spec)
     from .agents import load_agent
-
     agent = load_agent(spec, device=device)
     name = opponent_label("frozen:" + spec)[len("frozen:") :]
     if getattr(agent, "options", None) is not None:
         from .options import OptionsActor
-
         return OptionsActor(agent, name=name)
-    if act_margin and hasattr(agent, "act_margin"):
-        agent.act_margin = act_margin
     return AgentActor(agent, name=name)
 
 
-def run_episode(actor: Actor, env: SplixEnv, seed: int, opponents: Sequence | None = None) -> dict:
+def run_episode(actor, env, seed, opponents=None):
     obs, info = env.reset(seed=seed, options={"opponents": list(opponents)} if opponents else None)
     actor.reset(env, seed)
     ret, done = 0.0, False
@@ -120,18 +102,17 @@ def run_episode(actor: Actor, env: SplixEnv, seed: int, opponents: Sequence | No
 
 
 def evaluate(
-    actor: Actor,
-    env_kwargs: dict,
-    opponents: Iterable[str],
-    episodes: int,
-    seed: int = 10_000,
-) -> list[dict]:
-    """``episodes`` games against each opponent spec (all seats get that spec)."""
+    actor,
+    env_kwargs,
+    opponents,
+    episodes,
+    seed=10_000,
+):
     kwargs = dict(env_kwargs)
     agent_cfg = getattr(getattr(actor, "agent", None), "cfg", None)
     if getattr(getattr(actor, "agent", None), "options", None) is not None or (
             agent_cfg is not None and getattr(agent_cfg, "n_actions", 3) > 3):
-        kwargs["allow_pause"] = True  # an agent that can pause needs an env that allows it
+        kwargs["allow_pause"] = True
     n_opp = kwargs.get("n_opponents", 1)
     rows = []
     for spec in opponents:
@@ -142,8 +123,7 @@ def evaluate(
     return rows
 
 
-def _mean_ci(xs: Sequence[float]) -> tuple[float, float]:
-    """Mean and 95% normal-approximation half-width."""
+def _mean_ci(xs):
     xs = np.asarray(xs, dtype=float)
     if len(xs) == 0:
         return math.nan, math.nan
@@ -155,8 +135,8 @@ def _mean_ci(xs: Sequence[float]) -> tuple[float, float]:
 SUMMARY_METRICS = ("won", "return", "territory_frac", "peak_territory", "length", "alive", "kills")
 
 
-def summarize(rows: Sequence[dict], keys: Sequence[str] = ("actor", "opponent")) -> list[dict]:
-    groups: dict[tuple, list[dict]] = {}
+def summarize(rows, keys=("actor", "opponent")):
+    groups = {}
     for r in rows:
         groups.setdefault(tuple(r[k] for k in keys), []).append(r)
     out = []
@@ -165,14 +145,14 @@ def summarize(rows: Sequence[dict], keys: Sequence[str] = ("actor", "opponent"))
         row["episodes"] = len(rs)
         for m in SUMMARY_METRICS:
             mean, ci = _mean_ci([float(r[m]) for r in rs])
-            name = "win_rate" if m == "won" else "survival_rate" if m == "alive" else m
+            name = {"won": "win_rate", "alive": "survival_rate"}.get(m, m)
             row[name] = mean
             row[name + "_ci"] = ci
         out.append(row)
     return out
 
 
-def format_table(summary: Sequence[dict], keys: Sequence[str] = ("actor", "opponent")) -> str:
+def format_table(summary, keys=("actor", "opponent")):
     cols = [*keys, "episodes", "win_rate", "return", "territory_frac", "peak_territory", "length", "survival_rate"]
     def cell(r, c):
         v = r[c]
@@ -180,12 +160,17 @@ def format_table(summary: Sequence[dict], keys: Sequence[str] = ("actor", "oppon
             ci = r.get(c + "_ci")
             return f"{v:.3f}±{ci:.3f}" if ci is not None else f"{v:.3f}"
         return str(v)
-    table = [cols] + [[cell(r, c) for c in cols] for r in summary]
+    table = [cols]
+    for r in summary:
+        table.append([cell(r, c) for c in cols])
     widths = [max(len(row[i]) for row in table) for i in range(len(cols))]
-    return "\n".join("  ".join(v.ljust(w) for v, w in zip(row, widths)) for row in table)
+    lines = []
+    for row in table:
+        lines.append("  ".join(v.ljust(w) for v, w in zip(row, widths)))
+    return "\n".join(lines)
 
 
-def write_csv(path: str | Path, rows: Sequence[dict], fields: Sequence[str] | None = None) -> None:
+def write_csv(path, rows, fields=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = list(fields or (rows[0].keys() if rows else EPISODE_FIELDS))
@@ -196,9 +181,7 @@ def write_csv(path: str | Path, rows: Sequence[dict], fields: Sequence[str] | No
 
 
 class CsvLogger:
-    """Appends rows to a CSV, writing the header on first use."""
-
-    def __init__(self, path: str | Path, fields: Sequence[str]):
+    def __init__(self, path, fields):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.fields = list(fields)
@@ -208,11 +191,11 @@ class CsvLogger:
         if new:
             self.w.writeheader()
 
-    def log(self, row: dict) -> None:
+    def log(self, row):
         self.w.writerow(row)
         self.f.flush()
 
-    def close(self) -> None:
+    def close(self):
         self.f.close()
 
 
@@ -225,26 +208,16 @@ EVAL_FIELDS = (
 
 
 class TrainingEvaluator:
-    """Periodic evaluation for any algorithm's training loop.
-
-    Writes ``<run_dir>/eval.csv`` in the format ``scripts/plot.py`` reads, so
-    every algorithm's learning curves can go on the same plot::
-
-        evaluator = TrainingEvaluator(run_dir, env_kwargs, ["random_safe", "loop", "chaser"], 20)
-        evaluator(agent, step)   # every N env steps
-    """
-
-    def __init__(self, run_dir, env_kwargs: dict, opponents: Sequence[str], episodes: int, seed: int = 10_000):
+    def __init__(self, run_dir, env_kwargs, opponents, episodes, seed=10_000):
         self.env_kwargs = {k: v for k, v in env_kwargs.items() if k != "opponents"}
         self.opponents = list(opponents)
         self.episodes = episodes
         self.seed = seed
         self.log = CsvLogger(Path(run_dir) / "eval.csv", EVAL_FIELDS)
 
-    def __call__(self, agent, step: int, verbose: bool = True) -> list[dict]:
+    def __call__(self, agent, step, verbose=True):
         if getattr(agent, "options", None) is not None:
             from .options import OptionsActor
-
             actor = OptionsActor(agent, "options")
         else:
             actor = AgentActor(agent, getattr(agent, "algo", "agent"))
@@ -257,5 +230,5 @@ class TrainingEvaluator:
             print(f"[eval {step:>8}] win rate: {parts}", flush=True)
         return summary
 
-    def close(self) -> None:
+    def close(self):
         self.log.close()

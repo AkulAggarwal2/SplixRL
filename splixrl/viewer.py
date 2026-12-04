@@ -1,19 +1,13 @@
-"""pygame window shared by manual play and watching agents."""
-
-from __future__ import annotations
-
 import numpy as np
 
-from .env import SplixEnv
 from .render import player_color, render_rgb
 
 PANEL_W = 260
 
 
 class Viewer:
-    def __init__(self, env: SplixEnv, title: str = "SplixRL", max_board_px: int = 760):
+    def __init__(self, env, title="SplixRL", max_board_px=760):
         import pygame
-
         self.pg = pygame
         pygame.init()
         self.env = env
@@ -26,20 +20,18 @@ class Viewer:
         self.clock = pygame.time.Clock()
         self.board_px = board_px
 
-    def draw(self, names: list[str], banner: str | None = None, footer: list[str] | None = None) -> None:
+    def draw(self, names, banner=None, footer=None):
         pg, env = self.pg, self.env
         g = env.game
         self.screen.fill((32, 29, 27))
         img = render_rgb(g, self.cell)
         self.screen.blit(pg.surfarray.make_surface(np.ascontiguousarray(img.transpose(1, 0, 2))), (0, 0))
-
         x, y = self.board_px + 16, 14
         def text(s, color=(235, 235, 235), font=None):
             nonlocal y
             surf = (font or self.font).render(s, True, color)
             self.screen.blit(surf, (x, y))
             y += surf.get_height() + 6
-
         text(f"step {g.t} / {env.max_steps}")
         y += 6
         total = g.size * g.size
@@ -56,5 +48,5 @@ class Viewer:
             text(line, (170, 170, 170))
         pg.display.flip()
 
-    def close(self) -> None:
+    def close(self):
         self.pg.quit()

@@ -1,14 +1,3 @@
-"""Figures for the printed poster (docs/poster/poster.html), at print size and resolution.
-
-    python docs/poster/make_figures.py
-
-Reads the same files as splixrl.compare (results/round0_final/) plus the runs'
-training-time evaluations (runs/*/seed*/eval.csv, not in git), and plays one
-real game between the DDQN and PPO agents for the board picture.
-"""
-
-from __future__ import annotations
-
 import csv
 import glob
 import statistics as st
@@ -26,12 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 OUT = Path(__file__).resolve().parent
 
-from splixrl.compare import ALGOS, BOTS, algo_of, head_to_head, load, vs_bots  # noqa: E402
+from splixrl.compare import ALGOS, BOTS, head_to_head, load, vs_bots
 
-# Splix-style: player colours on the dark board, white text
 COL = {"dyna": "#3D8BF2", "ddqn": "#F5922F", "ppo": "#35B85A", "bot": "#8C8480"}
 DARKER = {"dyna": "#2563B8", "ddqn": "#C46A14", "ppo": "#22833D", "bot": "#625B57"}
-LIGHTER = {"dyna": "#9CC4FA", "ddqn": "#FAC892", "ppo": "#9BE3AE"}
 INK = "#FFFFFF"
 plt.rcParams.update({
     "font.family": ["Avenir Next", "Helvetica Neue", "Arial"],
@@ -79,9 +66,6 @@ def bars():
 
 
 def curves():
-    """Win rate during training against loop and chaser, stacked to fit one poster column.
-
-    Against random_safe all three pass 0.9 within about 20,000 steps, so it is left out."""
     runs = {"dyna": "runs/round0_reward2/dyna/seed*", "ddqn": "runs/round0/ddqn/seed*", "ppo": "runs/round0/ppo/seed*"}
     fig, axes = plt.subplots(2, 1, figsize=(5.9, 3.35), sharex=True)
     for ax, bot in zip(axes, BOTS[1:]):
@@ -91,7 +75,8 @@ def curves():
                 f = Path(d) / "eval.csv"
                 if not f.exists():
                     continue
-                pts = sorted((int(r["step"]), float(r["win_rate"])) for r in csv.DictReader(open(f)) if r["opponent"] == bot)
+                bot_rows = [r for r in csv.DictReader(open(f)) if r["opponent"] == bot]
+                pts = sorted((int(r["step"]), float(r["win_rate"])) for r in bot_rows)
                 series.append(pts)
             if not series:
                 continue
@@ -109,7 +94,6 @@ def curves():
     for ax in axes:
         ax.set_ylabel("Win rate", fontsize=14)
     axes[-1].set_xlabel("Training steps (thousands)", fontsize=15)
-    # no legend: the colours match every other figure and the caption names them
     fig.tight_layout(h_pad=0.6)
     fig.savefig(OUT / "fig_curves.png", dpi=300)
     plt.close(fig)
@@ -120,7 +104,7 @@ def heatmap():
     keys = [k for k, _ in ALGOS]
     labels = [l for _, l in ALGOS]
     mat = np.full((3, 3), np.nan)
-    margin = np.full((3, 3), np.nan)  # 95% interval around 0.5 for that many games
+    margin = np.full((3, 3), np.nan)
     for i, a in enumerate(keys):
         for j, b in enumerate(keys):
             if (a, b) in h2h:
@@ -133,15 +117,25 @@ def heatmap():
         for j in range(3):
             v = mat[i, j]
             if np.isnan(v):
-                face, edge, txt = "#4B4441", "#2E2927", ""
-            elif abs(v - 0.5) <= margin[i, j]:  # within noise: neither side wins
-                face, edge, txt = "#7A716C", "#4F4845", f"{v:.0%}"
+                face = "#4B4441"
+                edge = "#2E2927"
+                txt = ""
+            elif abs(v - 0.5) <= margin[i, j]:
+                face = "#7A716C"
+                edge = "#4F4845"
+                txt = f"{v:.0%}"
             elif v > 0.5:
-                face, edge, txt = COL[keys[i]], DARKER[keys[i]], f"{v:.0%}"
+                face = COL[keys[i]]
+                edge = DARKER[keys[i]]
+                txt = f"{v:.0%}"
             else:
-                face, edge, txt = "#5A524E", "#3A3431", f"{v:.0%}"
-            ax.add_patch(FancyBboxPatch((j - 0.44, i - 0.44), 0.88, 0.80, boxstyle="round,pad=0,rounding_size=0.06", color=face, lw=0))
-            ax.add_patch(FancyBboxPatch((j - 0.44, i + 0.30), 0.88, 0.10, boxstyle="round,pad=0,rounding_size=0.04", color=edge, lw=0))
+                face = "#5A524E"
+                edge = "#3A3431"
+                txt = f"{v:.0%}"
+            ax.add_patch(FancyBboxPatch((j - 0.44, i - 0.44), 0.88, 0.80,
+                                        boxstyle="round,pad=0,rounding_size=0.06", color=face, lw=0))
+            ax.add_patch(FancyBboxPatch((j - 0.44, i + 0.30), 0.88, 0.10,
+                                        boxstyle="round,pad=0,rounding_size=0.04", color=edge, lw=0))
             ax.text(j, i - 0.04, txt, ha="center", va="center", fontsize=26, color="white", fontfamily=ROUNDED)
     ax.set_xticks(range(3), labels, fontsize=15, fontfamily=ROUNDED)
     ax.set_yticks(range(3), labels, fontsize=15, fontfamily=ROUNDED)
@@ -160,7 +154,6 @@ def heatmap():
 
 
 def behavior():
-    """Won against lost games, and each algorithm's trip size (results/behavior/games.csv)."""
     rows = list(csv.DictReader(open(ROOT / "results/behavior/games.csv")))
     mean = lambda rs, k: st.mean(float(r[k]) for r in rs)
     WON, LOST = "#EDE6E1", "#7A716C"
@@ -169,7 +162,10 @@ def behavior():
                                          ("max_trail", "Longest trail\n(tiles)"))):
         x = np.arange(2)
         for j, (won, colour, label) in enumerate(((1, WON, "Won games"), (0, LOST, "Lost games"))):
-            vals = [mean([r for r in rows if r["opponent"] == o and int(r["won"]) == won], k) for o in ("loop", "chaser")]
+            vals = []
+            for o in ("loop", "chaser"):
+                games = [r for r in rows if r["opponent"] == o and int(r["won"]) == won]
+                vals.append(mean(games, k))
             ax.bar(x + (j - 0.5) * 0.36, vals, 0.34, color=colour, label=label)
             for xi, v in zip(x + (j - 0.5) * 0.36, vals):
                 ax.text(xi, v, f"{v:.1f}", ha="center", va="bottom", fontsize=13, fontfamily=ROUNDED, color="white")
@@ -198,20 +194,11 @@ def behavior():
     plt.close(fig)
 
 
-def board(rows: int = 9):
-    """One real moment from a Double DQN vs PPO game, drawn the way the Splix client draws it.
-
-    Sizes follow the open-source client (jespertheend/splix, client/src/main.js), where a tile
-    is 10 units: empty tiles are a 7-unit square over a darker one offset by 1, land a 9-unit
-    square over a darker one offset by 1, a trail a 6-unit round-capped line through the tile
-    centres in the player's bright colour over a darker copy 1 unit down-right, with faint
-    diagonal stripes multiplied over it, and a head a 6-unit-radius shaded circle."""
+def board(rows=9):
     from PIL import Image, ImageDraw
-
     from splixrl import SplixEnv
     from splixrl.evaluation import make_actor
     from splixrl.game import EMPTY
-
     best = None
     for seed in range(40):
         env = SplixEnv(size=20, opponents=["frozen:runs/round0/ppo/seed2/best.pt"], n_opponents=1, max_steps=500)
@@ -234,13 +221,10 @@ def board(rows: int = 9):
     bright = {pid: hexrgb(COL[k]) for pid, k in key.items()}
     dark = {pid: hexrgb(DARKER[k]) for pid, k in key.items()}
     shine = {pid: tuple(min(255, int(v * 1.1) + 8) for v in bright[pid]) for pid in key}
-
-    # crop to `rows` rows centred on the action (trails and heads)
     action = [r for _, _, tr in players for r, _ in tr] + [pos[0] for _, pos, _ in players]
     rows = min(rows, n)
     r0 = int(np.clip(round(np.mean(action)) - rows // 2, 0, n - rows))
-
-    U = 36  # pixels per client unit at 2x supersampling (a tile is 10 units)
+    U = 36
     img = Image.new("RGB", (n * 10 * U, rows * 10 * U), hexrgb("#3a342f"))
     d = ImageDraw.Draw(img)
     box = lambda c, r, off, size: (((c * 10 + off) * U, ((r - r0) * 10 + off) * U),
@@ -253,9 +237,7 @@ def board(rows: int = 9):
                     d.rectangle(box(c, r, 2 if shadow else 1, 7), fill=hexrgb("#2d2926" if shadow else "#4e463f"))
                 else:
                     d.rectangle(box(c, r, 1 if shadow else 0, 9), fill=dark[o] if shadow else bright[o])
-
     def path(pid, pos, trail):
-        """Tile centres from the land tile the trail left from to the head."""
         cells = list(trail)
         if cells[-1] != pos:
             cells.append(pos)
@@ -267,20 +249,16 @@ def board(rows: int = 9):
                 cells.insert(0, cand)
                 break
         return cells
-
     def stroke(draw, cells, off, colour):
         pts = [((c * 10 + off) * U, ((r - r0) * 10 + off) * U) for r, c in cells]
         w = 6 * U
-        for a, b in zip(pts, pts[1:]):  # round caps and joins, as the client's lineCap/lineJoin
+        for a, b in zip(pts, pts[1:]):
             draw.line([a, b], fill=colour, width=w)
         for x, y in pts:
             draw.ellipse((x - w / 2, y - w / 2, x + w / 2, y + w / 2), fill=colour)
-
-    # diagonal stripes: in the client, white lines 5 units wide every 10 units along x,
-    # running down-right, are drawn over a grey copy of the trail and multiplied in
     H, W = img.size[1], img.size[0]
     yy, xx = np.mgrid[0:H, 0:W] / U
-    stripe = ((xx - yy) % 10) >= 5 * np.sqrt(2)  # the part the white lines miss
+    stripe = ((xx - yy) % 10) >= 5 * np.sqrt(2)
     for pid, pos, trail in players:
         if not trail:
             continue
@@ -295,8 +273,6 @@ def board(rows: int = 9):
         arr[m] = (arr[m] * (0xC7 / 255)).astype(np.uint8)
         img = Image.fromarray(arr)
         d = ImageDraw.Draw(img)
-
-    # heads: a darker circle 0.3 units down-right, then a shaded one 0.3 units up-left
     for pid, (r, c), _ in players:
         cx, cy = (c * 10 + 4.5) * U, ((r - r0) * 10 + 4.5) * U
         R = 6 * U
@@ -313,7 +289,6 @@ def board(rows: int = 9):
         ImageDraw.Draw(circ).ellipse((cx - s - R - x0, cy - s - R - y0, cx - s + R - x0, cy - s + R - y0), fill=255)
         img.paste(Image.fromarray(grad, "RGB"), (x0, y0), circ)
         d = ImageDraw.Draw(img)
-
     out = img.resize((img.size[0] * 1800 // img.size[0], img.size[1] * 1800 // img.size[0]), Image.LANCZOS)
     out.save(OUT / "fig_board.png", dpi=(300, 300))
 

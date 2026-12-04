@@ -1,39 +1,3 @@
-"""How the trained agents play, and why a lookup table would not work.
-
-    python -m splixrl.behavior            # both parts
-    python -m splixrl.behavior --part play
-    python -m splixrl.behavior --part states
-
-Part "play": every best checkpoint (3 seeds x 3 algorithms) plays the same 50
-games against the loop and chaser bots as in the final comparison (seeds
-10000+), and every step is recorded. For each game it writes
-
-    trips            completed trips off its land (left home and came back)
-    trip_steps       mean steps per completed trip
-    trip_gain        mean tiles taken per completed trip
-    off_land         share of steps spent off its own land
-    max_trail        longest trail it had out
-    enemy_gap        mean distance (Manhattan) from the enemy's head to the
-                     nearest tile of its trail, over steps with a trail out
-    close_calls      steps with a trail out and the enemy's head within 2 tiles
-                     of it
-    won, death_cause, kills, territory_frac
-
-to results/behavior/games.csv, and results/behavior/summary.md compares won
-and lost games.
-
-Part "states": a tabular method needs to have seen a state to know anything
-about it. This plays 200,000 steps the way training does (the Double DQN
-agent, 10% random moves, opponents drawn from random_safe, loop, chaser) and
-records the agent's view of the board as a key, then plays the 300 test
-games and counts how many of their states never appeared. The key is only
-the board planes of the view, without the 11 extra numbers, which is the most
-favourable case for a table. Views of 15 x 15, 9 x 9 and 5 x 5 are checked.
-Results go to results/behavior/states.md.
-"""
-
-from __future__ import annotations
-
 import argparse
 import collections
 import csv
@@ -60,7 +24,11 @@ def play_game(actor, env, seed, opponent):
     actor.reset(env, seed)
     g = env.game
     me = g.players[0]
-    trips, steps_off, max_trail, gaps, close = [], 0, 0, [], 0
+    trips = []
+    steps_off = 0
+    max_trail = 0
+    gaps = []
+    close = 0
     out_since, land_at_exit = None, None
     done, t = False, 0
     while not done:
@@ -80,7 +48,7 @@ def play_game(actor, env, seed, opponent):
                 d = int(np.min(np.abs(tr - np.array(enemy[0].pos)).sum(1)))
                 gaps.append(d)
                 close += d <= 2
-        elif out_since is not None:  # came home this step
+        elif out_since is not None:
             trips.append((t - out_since, land - land_at_exit))
             out_since = None
     return {
@@ -101,7 +69,7 @@ def play_game(actor, env, seed, opponent):
     }
 
 
-def part_play(games: int) -> None:
+def part_play(games):
     rows = []
     for algo, paths in CHECKPOINTS.items():
         for path in paths:
@@ -139,7 +107,7 @@ def _mean(rows, k):
     return st.mean(vals) if vals else float("nan")
 
 
-def summarize(rows) -> None:
+def summarize(rows):
     lines = ["# How the agents play", "",
              "Every best checkpoint (3 seeds per algorithm) against the loop and chaser bots, the same 50 games each "
              "as the final comparison (seeds 10000+). Made by `python -m splixrl.behavior --part play`.", ""]
@@ -147,23 +115,25 @@ def summarize(rows) -> None:
         sub = [r for r in rows if r["opponent"] == opp]
         won = [r for r in sub if int(r["won"])]
         lost = [r for r in sub if not int(r["won"])]
-        lines += [f"## Against {opp}: won games ({len(won)}) and lost games ({len(lost)})", "",
-                  "| | won | lost | " + " | ".join(a for a in CHECKPOINTS) + " |", "|---|---|---|" + "---|" * len(CHECKPOINTS)]
+        lines.append(f"## Against {opp}: won games ({len(won)}) and lost games ({len(lost)})")
+        lines.append("")
+        lines.append("| | won | lost | " + " | ".join(CHECKPOINTS) + " |")
+        lines.append("|---|---|---|" + "---|" * len(CHECKPOINTS))
         for k, label in METRICS:
             per = [_mean([r for r in sub if r["algo"] == a], k) for a in CHECKPOINTS]
-            lines.append(f"| {label} | {_mean(won, k):.2f} | {_mean(lost, k):.2f} | " + " | ".join(f"{v:.2f}" for v in per) + " |")
+            cells = " | ".join(f"{v:.2f}" for v in per)
+            lines.append(f"| {label} | {_mean(won, k):.2f} | {_mean(lost, k):.2f} | {cells} |")
         causes = collections.Counter(r["death_cause"] for r in lost)
-        lines += ["", "How lost games ended: " + ", ".join(f"{c or 'alive at the end, less land'} {n}" for c, n in causes.most_common()), ""]
+        endings = ", ".join(f"{c or 'alive at the end, less land'} {n}" for c, n in causes.most_common())
+        lines += ["", "How lost games ended: " + endings, ""]
         lines += ["Win rate by algorithm: " + ", ".join(
             f"{a} {_mean([r for r in sub if r['algo'] == a], 'won'):.2f}" for a in CHECKPOINTS), ""]
     (OUT / "summary.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 
 
-def _key(env, radius: int) -> bytes:
-    """The board planes of the agent's view (own land, own trail, other land, other trails, heads)."""
+def _key(env, radius):
     from .game import EMPTY
-
     g = env.game
     p = g.players[0]
     planes = np.stack([g.owner == 0, g.trail == 0, (g.owner != EMPTY) & (g.owner != 0),
@@ -179,7 +149,7 @@ def _key(env, radius: int) -> bytes:
     return np.packbits(np.concatenate([win, w[None]])).tobytes() + bytes([p.heading])
 
 
-def part_states(train_steps: int) -> None:
+def part_states(train_steps):
     radii = (7, 4, 2)
     actor = make_actor(CHECKPOINTS["ddqn"][0])
     rng = np.random.default_rng(0)
@@ -227,7 +197,7 @@ def part_states(train_steps: int) -> None:
     print("\n".join(lines))
 
 
-def main(argv=None) -> None:
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--part", choices=["play", "states", "all"], default="all")
     ap.add_argument("--games", type=int, default=50)

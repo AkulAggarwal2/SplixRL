@@ -1,17 +1,3 @@
-"""Pick the best checkpoint of a run with a larger, fixed evaluation.
-
-    python -m splixrl.select_best --checkpoints "runs/curriculum/B/checkpoints/*.pt" runs/curriculum/B/agent.pt \
-        --opponents loop chaser greedy invader --episodes 30 --size 32 --n-opponents 3 --lag 0.03 \
-        --respawn --target-frac 0.5 --max-steps 1500 --out runs/curriculum/B/selected.txt
-
-The periodic evaluation during training uses few games (noisy), so best.pt can
-be a lucky early checkpoint. This re-evaluates candidates on the same seeds
-with more games, prints a table, and writes the winner's path to --out.
-Score = mean evaluation return over the opponents (``--metric`` to change).
-"""
-
-from __future__ import annotations
-
 import argparse
 import glob
 
@@ -20,7 +6,7 @@ import numpy as np
 from .evaluation import evaluate, make_actor, summarize
 
 
-def main(argv=None) -> None:
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--checkpoints", nargs="+", required=True, help="paths or globs")
     ap.add_argument("--opponents", nargs="+", required=True)
@@ -35,7 +21,6 @@ def main(argv=None) -> None:
     ap.add_argument("--every", type=int, default=1, help="only every k-th checkpoint (by step), plus the last")
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
-
     paths = []
     for pat in args.checkpoints:
         paths += sorted(glob.glob(pat)) or [pat]
@@ -45,7 +30,6 @@ def main(argv=None) -> None:
     paths = sorted(dict.fromkeys(paths), key=step_of)
     if args.every > 1:
         paths = paths[:-1][:: args.every] + paths[-1:]
-
     env_kwargs = dict(size=args.size, n_opponents=args.n_opponents, max_steps=args.max_steps, lag_prob=args.lag,
                       respawn=args.respawn, target_frac=args.target_frac)
     scores = []
