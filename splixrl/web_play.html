@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SplixRL</title>
+<style>
+  :root {
+    --bg: #241f1c;
+    --board: #3a342f;
+    --ink: #f4efe9;
+    --muted: #b3a89f;
+    --card: #302a26;
+    --card-hover: #3b342f;
+    --red: #e8473f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #hud { display: flex; align-items: center; gap: 24px; margin-bottom: 14px; font-weight: 600; font-size: 18px;
+    font-variant-numeric: tabular-nums; }
+  .side { display: flex; align-items: center; gap: 10px; flex: 1; white-space: nowrap; }
+  .side.right { justify-content: flex-end; }
+  .dot { width: 16px; height: 16px; border-radius: 50%; }
+  #time { flex: 0 1 220px; height: 8px; border-radius: 4px; background: #3d3632; overflow: hidden; }
+  #time div { height: 100%; width: 100%; background: var(--muted); }
+  #wrap { position: relative; }
+  canvas { display: block; border-radius: 10px; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; background: rgba(28, 24, 21, 0.82); border-radius: 10px; text-align: center; padding: 24px; }
+  #ready { background: rgba(28, 24, 21, 0.3); justify-content: flex-start; padding-top: 18%; text-shadow: 0 2px 8px #000; }
+  #ready p { color: var(--ink); }
+  .hidden { display: none !important; }
+  h1 { margin: 0 0 6px; font-size: 40px; color: var(--red); letter-spacing: 0.5px; }
+  h2 { margin: 0 0 8px; font-size: 34px; }
+  p { margin: 0 0 18px; color: var(--muted); font-size: 16px; line-height: 1.45; max-width: 460px; }
+  #choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(560px, 100%); }
+  button { font: inherit; color: var(--ink); border: 0; cursor: pointer; }
+  .choice { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 12px 14px; border-radius: 10px;
+    background: var(--card); transition: background 0.12s, transform 0.12s; }
+  .choice:hover, .choice:focus-visible { background: var(--card-hover); outline: none; transform: translateY(-1px); }
+  .choice .dot { margin-top: 3px; flex: none; }
+  .choice b { display: block; font-size: 17px; }
+  .choice span { color: var(--muted); font-size: 13px; line-height: 1.35; }
+  .group { grid-column: 1 / -1; text-align: left; color: var(--muted); font-size: 13px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 1px; margin-top: 6px; }
+  .actions { display: flex; gap: 10px; }
+  .btn { padding: 11px 20px; border-radius: 9px; background: var(--card); font-weight: 600; }
+  .btn.main { background: var(--red); }
+  .btn:hover { filter: brightness(1.12); }
+  .keys { color: var(--muted); font-size: 14px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div id="hud" class="hidden">
+  <div class="side"><div class="dot" id="you-dot"></div><span>You</span><span id="you-land">0%</span></div>
+  <div id="time"><div></div></div>
+  <div class="side right"><span id="opp-land">0%</span><span id="opp-name"></span><div class="dot" id="opp-dot"></div></div>
+</div>
+<div id="wrap">
+  <canvas id="board"></canvas>
+  <div class="overlay" id="menu">
+    <h1>SplixRL</h1>
+    <p>Leave your land, loop back, and everything you circle becomes yours. If anyone touches your trail before you get home, you're out.</p>
+    <div id="choices"></div>
+    <div class="keys">Steer with the arrow keys or WASD</div>
+  </div>
+  <div class="overlay hidden" id="ready">
+    <h2 id="ready-title">Press an arrow key to start</h2>
+    <p id="ready-text"></p>
+  </div>
+  <div class="overlay hidden" id="end">
+    <h2 id="end-title"></h2>
+    <p id="end-text"></p>
+    <div class="actions">
+      <button class="btn main" id="again">Play again</button>
+      <button class="btn" id="back">Pick someone else</button>
+    </div>
+  </div>
+</div>
+<script>
+const STEP_MS = 160;
+const YOU = ["#e8473f", "#a82e28"];
+const COLORS = {
+  dyna: ["#3d8bf2", "#2563b8"], ddqn: ["#f5922f", "#c46a14"], ppo: ["#35b85a", "#22833d"],
+  chaser: ["#a77be8", "#7450b5"], loop: ["#e3c13b", "#a98c1d"], random_safe: ["#3fc6c0", "#278d89"],
+};
+const KEYS = { ArrowUp: 0, w: 0, W: 0, ArrowRight: 1, d: 1, D: 1, ArrowDown: 2, s: 2, S: 2, ArrowLeft: 3, a: 3, A: 3 };
+const DR = [-1, 0, 1, 0], DC = [0, 1, 0, -1];
+
+const canvas = document.getElementById("board");
+const ctx = canvas.getContext("2d");
+const trailCanvas = document.createElement("canvas");
+const tctx = trailCanvas.getContext("2d");
+const $ = id => document.getElementById(id);
+
+let opponents = [];
+let prev = null, cur = null, tickAt = 0;
+let running = false, waiting = false, nextAt = 0;
+let queue = [];
+let tile = 30, scale = 1;
+
+function show(id) {
+  for (const o of ["menu", "ready", "end"]) $(o).classList.toggle("hidden", o !== id);
+}
+
+const BLANK = { size: 20, owner: Array(400).fill(-1), players: [] };
+
+function colorsFor(pid) {
+  return pid === 0 ? YOU : COLORS[cur.opponent] || ["#8c8480", "#625b57"];
+}
+
+function resize() {
+  const n = cur ? cur.size : 20;
+  const room = Math.min(window.innerWidth - 40, window.innerHeight - 110);
+  tile = Math.max(12, Math.floor(room / n));
+  scale = window.devicePixelRatio || 1;
+  for (const c of [canvas, trailCanvas]) {
+    c.width = n * tile * scale;
+    c.height = n * tile * scale;
+  }
+  canvas.style.width = canvas.style.height = n * tile + "px";
+  $("wrap").style.width = $("hud").style.width = n * tile + "px";
+}
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return r.json();
+}
+
+async function loadMenu() {
+  opponents = await (await fetch("/opponents")).json();
+  const box = $("choices");
+  box.innerHTML = "";
+  const groups = [["Our agents", ["dyna", "ddqn", "ppo"]], ["Bots", ["chaser", "loop", "random_safe"]]];
+  for (const [title, ids] of groups) {
+    const list = opponents.filter(o => ids.includes(o.id));
+    if (!list.length) continue;
+    const h = document.createElement("div");
+    h.className = "group";
+    h.textContent = title;
+    box.appendChild(h);
+    for (const o of list) {
+      const b = document.createElement("button");
+      b.className = "choice";
+      b.innerHTML = `<div class="dot" style="background:${COLORS[o.id][0]}"></div><div><b>${o.name}</b><span>${o.about}</span></div>`;
+      b.onclick = () => start(o.id);
+      box.appendChild(b);
+    }
+  }
+  box.querySelector("button")?.focus();
+}
+
+async function start(id) {
+  const old = cur ? cur.id : null;
+  $("ready-title").textContent = "Loading";
+  $("ready-text").textContent = "";
+  show("ready");
+  const state = await post("/new", { opponent: id, old });
+  $("ready-title").textContent = "Press an arrow key to start";
+  cur = state;
+  prev = null;
+  queue = [];
+  running = false;
+  resize();
+  const o = opponents.find(o => o.id === id);
+  $("opp-name").textContent = o.name;
+  $("opp-dot").style.background = COLORS[id][0];
+  $("you-dot").style.background = YOU[0];
+  $("ready-text").textContent = "You are red. Your first key picks your direction.";
+  $("hud").classList.remove("hidden");
+  updateHud();
+  show("ready");
+}
+
+function relative(heading, d) {
+  const diff = (d - heading + 4) % 4;
+  return diff === 1 || diff === 3;
+}
+
+function nextDir() {
+  const h = cur.players[0].heading;
+  while (queue.length) {
+    const d = queue.shift();
+    if (relative(h, d)) return d;
+  }
+  return null;
+}
+
+async function tick() {
+  if (!running || waiting) return;
+  waiting = true;
+  const state = await post("/step", { id: cur.id, dir: nextDir() });
+  waiting = false;
+  if (!running || state.id !== cur.id) return;
+  prev = cur;
+  cur = state;
+  tickAt = performance.now();
+  updateHud();
+  if (cur.done) {
+    running = false;
+    setTimeout(finish, 450);
+  }
+}
+
+function finish() {
+  const me = cur.players[0], them = cur.players[1];
+  const name = $("opp-name").textContent;
+  const titles = { win: "You win!", loss: "You lose", draw: "Draw" };
+  $("end-title").textContent = titles[cur.outcome] || "Time's up";
+  let why;
+  if (!me.alive) why = "Your trail got cut, or you ran into something.";
+  else if (!them.alive) why = `${name} is out.`;
+  else why = "Time ran out, so the most land wins.";
+  $("end-text").textContent = `${why} You held ${pct(me.land)}, ${name} held ${pct(them.land)}.`;
+  show("end");
+  $("again").focus();
+}
+
+function pct(n) {
+  return Math.round(100 * n / (cur.size * cur.size)) + "%";
+}
+
+function updateHud() {
+  $("you-land").textContent = pct(cur.players[0].land);
+  $("opp-land").textContent = pct(cur.players[1].land);
+  $("time").firstElementChild.style.width = 100 * (1 - cur.t / cur.max_steps) + "%";
+}
+
+function loop(now) {
+  if (running && !waiting && now >= nextAt) {
+    nextAt = Math.max(nextAt + STEP_MS, now);
+    tick();
+  }
+  draw(now);
+  requestAnimationFrame(loop);
+}
+
+function headAt(p, f) {
+  const q = prev && prev.players.find(x => x.pid === p.pid);
+  if (!q || !q.alive || Math.abs(q.pos[0] - p.pos[0]) + Math.abs(q.pos[1] - p.pos[1]) !== 1) return p.pos;
+  return [q.pos[0] + (p.pos[0] - q.pos[0]) * f, q.pos[1] + (p.pos[1] - q.pos[1]) * f];
+}
+
+function trailCells(p) {
+  const cells = p.trail.map(c => c.slice());
+  const last = cells[cells.length - 1];
+  if (!last || last[0] !== p.pos[0] || last[1] !== p.pos[1]) cells.push(p.pos.slice());
+  return cells;
+}
+
+function draw(now) {
+  const s = cur || BLANK;
+  const n = s.size, u = tile / 10;
+  const f = cur && (running || cur.done) ? Math.min(1, (now - tickAt) / STEP_MS) : 1;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.fillStyle = "#3a342f";
+  ctx.fillRect(0, 0, n * tile, n * tile);
+  for (const shadow of [true, false]) {
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const o = s.owner[r * n + c];
+        const x = c * tile, y = r * tile;
+        if (o < 0) {
+          ctx.fillStyle = shadow ? "#2d2926" : "#4e463f";
+          const off = (shadow ? 2 : 1) * u;
+          ctx.fillRect(x + off, y + off, 7 * u, 7 * u);
+        } else {
+          ctx.fillStyle = colorsFor(o)[shadow ? 1 : 0];
+          const off = shadow ? u : 0;
+          ctx.fillRect(x + off, y + off, 9 * u, 9 * u);
+        }
+      }
+    }
+  }
+  const alive = s.players.filter(p => p.alive);
+  for (const p of alive) {
+    if (!p.trail.length) continue;
+    const [bright, dark] = colorsFor(p.pid);
+    const cells = trailCells(p);
+    const head = headAt(p, f);
+    const pts = cells.slice(0, -1).map(([r, c]) => [c * tile, r * tile]);
+    pts.push([head[1] * tile, head[0] * tile]);
+    stroke(ctx, pts, 5 * u, dark, 6 * u);
+    tctx.setTransform(scale, 0, 0, scale, 0, 0);
+    tctx.clearRect(0, 0, n * tile, n * tile);
+    tctx.globalCompositeOperation = "source-over";
+    stroke(tctx, pts, 4 * u, bright, 6 * u);
+    tctx.globalCompositeOperation = "source-atop";
+    tctx.strokeStyle = "rgba(0, 0, 0, 0.22)";
+    tctx.lineWidth = 5 * u;
+    tctx.beginPath();
+    const gap = 10 * u * Math.SQRT2;
+    for (let k = -n * tile - gap + (now / 40 * u) % gap; k < n * tile; k += gap) {
+      tctx.moveTo(k, 0);
+      tctx.lineTo(k + n * tile, n * tile);
+    }
+    tctx.stroke();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(trailCanvas, 0, 0);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  }
+  for (const p of alive) {
+    const [bright, dark] = colorsFor(p.pid);
+    const [r, c] = headAt(p, f);
+    const cx = c * tile + 4.5 * u, cy = r * tile + 4.5 * u, R = 6 * u;
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.arc(cx + 0.3 * u, cy + 0.3 * u, R, 0, 2 * Math.PI);
+    ctx.fill();
+    const g = ctx.createRadialGradient(cx - 3 * u, cy - 3 * u, 0, cx - 3 * u, cy - 3 * u, R);
+    g.addColorStop(0, shade(bright, 1.12));
+    g.addColorStop(1, bright);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx - 0.3 * u, cy - 0.3 * u, R, 0, 2 * Math.PI);
+    ctx.fill();
+    if (p.pid === 0) {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+      ctx.beginPath();
+      const h = p.heading;
+      const tx = cx + DC[h] * 3 * u, ty = cy + DR[h] * 3 * u;
+      ctx.arc(tx, ty, 1.3 * u, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+  }
+}
+
+function stroke(c, pts, off, colour, width) {
+  c.strokeStyle = colour;
+  c.lineWidth = width;
+  c.lineCap = "round";
+  c.lineJoin = "round";
+  c.beginPath();
+  pts.forEach(([x, y], i) => (i ? c.lineTo(x + off, y + off) : c.moveTo(x + off, y + off)));
+  if (pts.length === 1) c.lineTo(pts[0][0] + off + 0.01, pts[0][1] + off);
+  c.stroke();
+}
+
+function shade(hex, k) {
+  const v = [1, 3, 5].map(i => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k + 8)));
+  return `rgb(${v.join(",")})`;
+}
+
+window.addEventListener("keydown", e => {
+  if (!(e.key in KEYS) || !cur || cur.done) return;
+  e.preventDefault();
+  const d = KEYS[e.key];
+  if (!running && cur.t === 0 && !$("ready").classList.contains("hidden")) {
+    running = true;
+    nextAt = performance.now();
+    show(null);
+  }
+  if (queue.length < 2 && queue[queue.length - 1] !== d) queue.push(d);
+});
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape" && cur) {
+    running = false;
+    show("menu");
+    loadMenu();
+  }
+});
+window.addEventListener("resize", () => cur && resize());
+$("again").onclick = () => start(cur.opponent);
+$("back").onclick = () => { show("menu"); loadMenu(); };
+
+resize();
+loadMenu();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
