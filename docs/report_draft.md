@@ -4,7 +4,7 @@
 
 ## Abstract
 
-We compare three reinforcement-learning algorithms, Dyna (model-based), Double DQN (value-based) and PPO (policy-gradient), on a simulated version of the multiplayer territory game Splix.io. All three train and are evaluated under identical conditions: the same board, opponents, reward, step budget, seeds and evaluation games. All three learn to beat hand-written bots by a wide margin (win rates of 0.87–0.97 against two of the three bots, and about 0.53 against the strongest, which no bot beats more than 0.08 of the time). Double DQN and PPO are consistent across seeds; Dyna has the best single run but also the worst, and an ablation over three seeds shows its imagined updates from an imperfect world model are the cause. Played against each other, the frozen agents form a cycle (Double DQN beats Dyna, PPO beats Double DQN, Dyna edges PPO), which supports evaluating against fixed opponents rather than ranking by head-to-head play. We also describe the problems we found in the environment and reward along the way, and how we fixed them.
+We compare three reinforcement-learning algorithms, Dyna (model-based), Double DQN (value-based) and PPO (policy-gradient), on a simulated version of the multiplayer territory game Splix.io. All three train and are evaluated under identical conditions: the same board, opponents, reward, step budget, seeds and evaluation games. All three learn to beat hand-written bots by a wide margin (win rates of 0.87–0.97 against two of the three bots, and about 0.53 against the strongest, which no bot beats more than 0.08 of the time). Double DQN and PPO are consistent across seeds; Dyna has the best single run but also the worst, and an ablation over three seeds shows its imagined updates from an imperfect world model are the cause. Played against each other, PPO beats Double DQN and Double DQN beats Dyna, but PPO and Dyna are even, so head-to-head play gives no consistent ranking; this supports evaluating against fixed opponents. We also describe the problems we found in the environment and reward along the way, and how we fixed them.
 
 ## 1. Introduction
 
@@ -87,7 +87,7 @@ All three algorithms beat the bots by a wide margin; against the chaser, which t
 
 *Share of games won by the row algorithm, 360 games per pair. Figure: `plots/round0_head_to_head.png`.*
 
-The result is a cycle: Double DQN beats Dyna, PPO beats Double DQN, and Dyna edges PPO. No algorithm dominates, so a ranking by head-to-head play would depend on which matches are counted. The acting seat won 50% of all games, so seat order doesn't explain it.
+PPO beats Double DQN (0.58) and Double DQN beats Dyna (0.60), but Dyna and PPO are within noise of each other (0.53, while the 95% margin for 360 games is ±0.05). So the results are not transitive: PPO does not beat Dyna, and no algorithm beats both others. A ranking by head-to-head play would depend on which matches are counted. The acting seat won 50% of all games, so seat order doesn't explain it.
 
 ## 7. Analysis: problems we found and fixed
 
@@ -128,7 +128,7 @@ Per-move agents make wiggly, staircase trails, because a clean rectangle needs 2
 
 ## 10. Conclusion
 
-Under identical conditions, all three algorithms learn Splix well beyond hand-written bots. Double DQN and PPO are the most reliable; PPO learns slowest but is still improving at the end of training. Dyna's learned model makes it learn fastest at first, but planning from an imperfect model makes it less stable than the same learner without planning. Head-to-head matches form a cycle, so fixed opponents, not mutual play, are the right basis for comparing these algorithms.
+Under identical conditions, all three algorithms learn Splix well beyond hand-written bots. Double DQN and PPO are the most reliable; PPO learns slowest but is still improving at the end of training. Dyna's learned model makes it learn fastest at first, but planning from an imperfect model makes it less stable than the same learner without planning. Head-to-head matches give no consistent ranking, so fixed opponents, not mutual play, are the right basis for comparing these algorithms.
 
 ## Contributions
 

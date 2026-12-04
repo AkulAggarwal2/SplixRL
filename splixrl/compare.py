@@ -71,6 +71,29 @@ def head_to_head(games):
     return out, (st.mean(seat0) if seat0 else None)
 
 
+def head_to_head_verdict(h2h) -> str:
+    """Which pairs differ by more than chance: a score counts as a real win when it is outside the 95% interval
+    around 0.5 for that many games."""
+    import math
+
+    clear, even = [], []
+    labels = dict(ALGOS)
+    keys = [k for k, _ in ALGOS]
+    for i, x in enumerate(keys):
+        for y in keys[i + 1:]:
+            if (x, y) not in h2h:
+                continue
+            s, n = h2h[(x, y)]
+            margin = 1.96 * math.sqrt(0.25 / n)
+            if abs(s - 0.5) <= margin:
+                even.append(f"{labels[x]} and {labels[y]} are within noise of each other ({s:.2f}, margin ±{margin:.2f})")
+            else:
+                win, lose, sc = (x, y, s) if s > 0.5 else (y, x, 1 - s)
+                clear.append(f"{labels[win]} beats {labels[lose]} ({sc:.2f})")
+    out = "; ".join(clear + even) + "."
+    return out[0].upper() + out[1:] + " No algorithm beats both others, so head-to-head play gives no ranking."
+
+
 def mean_std(vals):
     return (st.mean(vals), st.pstdev(vals)) if len(vals) > 1 else (vals[0], 0.0)
 
@@ -102,8 +125,8 @@ def main() -> None:
                   "Every pair plays both ways round (each algorithm as the acting agent against the other frozen): all 3 × 3 seed "
                   "pairs, 20 games each way, seeds 30000+, so 360 games per pair. Score = share of those games the row algorithm wins "
                   "(a win: the opponent dies, or the row agent holds more land when time runs out). Both seats count equally "
-                  f"(the acting seat won {seat0:.0%} of all games, so there is no seat advantage to speak of). The result is a cycle, "
-                  "not a ranking: each algorithm beats one of the others and loses to the other.", "",
+                  f"(the acting seat won {seat0:.0%} of all games, so there is no seat advantage to speak of). "
+                  + head_to_head_verdict(h2h), "",
                   "| row vs column | " + " | ".join(label for _, label in ALGOS) + " |", "|---|" + "---|" * len(ALGOS)]
         for x, xl in ALGOS:
             cells = []

@@ -120,10 +120,12 @@ def heatmap():
     keys = [k for k, _ in ALGOS]
     labels = [l for _, l in ALGOS]
     mat = np.full((3, 3), np.nan)
+    margin = np.full((3, 3), np.nan)  # 95% interval around 0.5 for that many games
     for i, a in enumerate(keys):
         for j, b in enumerate(keys):
             if (a, b) in h2h:
                 mat[i, j] = h2h[(a, b)][0]
+                margin[i, j] = 1.96 * np.sqrt(0.25 / h2h[(a, b)][1])
     fig, ax = plt.subplots(figsize=(5.9, 3.25))
     ax.set_xlim(-0.5, 2.5)
     ax.set_ylim(2.5, -0.5)
@@ -132,7 +134,9 @@ def heatmap():
             v = mat[i, j]
             if np.isnan(v):
                 face, edge, txt = "#4B4441", "#2E2927", ""
-            elif v >= 0.5:
+            elif abs(v - 0.5) <= margin[i, j]:  # within noise: neither side wins
+                face, edge, txt = "#7A716C", "#4F4845", f"{v:.0%}"
+            elif v > 0.5:
                 face, edge, txt = COL[keys[i]], DARKER[keys[i]], f"{v:.0%}"
             else:
                 face, edge, txt = "#5A524E", "#3A3431", f"{v:.0%}"

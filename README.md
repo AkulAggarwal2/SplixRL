@@ -169,7 +169,7 @@ All three beat the bots and tie against the chaser. Double DQN and PPO are consi
 | Double DQN | 0.60 | – | 0.42 |
 | PPO | 0.47 | 0.58 | – |
 
-A cycle, not a ranking: Double DQN beats Dyna, PPO beats Double DQN, Dyna edges PPO. Head-to-head results say what exploits what (Misha's point), so the bot table is the comparison.
+Not a ranking: PPO beats Double DQN (0.58) and Double DQN beats Dyna (0.60), but Dyna and PPO are within noise of each other (0.53, margin ±0.05 for 360 games), so PPO does not beat Dyna. Head-to-head results say what exploits what (Misha's point), so the bot table is the comparison.
 
 Reproduce (checkpoints are in `runs/`, which git ignores):
 

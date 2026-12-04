@@ -50,7 +50,7 @@ We did not use a plain lookup table, even though the board is finite. The number
 "Along the way the agents found some shortcuts we had to fix. One agent just circled inside its starting land and still beat the loop bot 48 times out of 50, because the bots kept running into it. Another learned to make huge, risky loops, so we added a penalty for losing land. And Dyna actually did better with its simulated updates turned off, 0.68 against the loop bot instead of 0.48."
 
 **7 Head to head.**
-"We also played the trained agents against each other, 360 games for each pair. Double DQN beats Dyna 60% of the time and PPO beats Double DQN 58% of the time. Dyna against PPO is close to even. Since no algorithm beats both others, head-to-head play cannot rank them, so we compare them by how they do against the fixed bots."
+"We also played the trained agents against each other, 360 games for each pair. PPO beats Double DQN 58% of the time and Double DQN beats Dyna 60% of the time. You would expect PPO to beat Dyna then, but those two are about even, 53% to 47%, which is within the error margin. So head-to-head play does not give a clean ranking, and we compare them by how they do against the fixed bots."
 
 **10 How the winners play.**
 "We also looked at what separates winning games from losing ones, across 900 games. Every win ended with our agent killing the bot. Most losses came from the agent's own trail being crossed. In lost games the enemy got within 2 tiles of the agent's trail 4 to 6 times as often. How much land each trip took was about the same in wins and losses. So keeping the trail safe matters more than being greedy. The three algorithms also play differently. Double DQN takes about 7 tiles per trip, while PPO and Dyna take 3 or 4 and stay home more, and they win about equally often."
@@ -79,7 +79,7 @@ We did not use a plain lookup table, even though the board is finite. The number
 | Win rate vs chaser | 0.53 | 0.52 | 0.53 | 0.08 |
 | Spread between seeds vs loop (std) | 0.23 | 0.05 | 0.04 | |
 
-* Head to head, 360 games per pair. Double DQN beats Dyna 0.60. PPO beats Double DQN 0.58. Dyna vs PPO 0.53, which is within noise (about ±0.05).
+* Head to head, 360 games per pair. PPO beats Double DQN 0.58. Double DQN beats Dyna 0.60. Dyna vs PPO 0.53, which is within noise (about ±0.05), so PPO does not beat Dyna.
 * With 100 games, a win rate is only accurate to about ±0.1. So 0.53, 0.52 and 0.53 against chaser are a tie, and 0.89 vs 0.87 against loop is a tie too.
 * 87% of test states never appeared in 200,000 steps of play (15 × 15 view). Even a 5 × 5 view leaves 30%.
 * The agent that sat at home beat the loop bot 48 of 50 before we fixed the bots. After the fix it loses 48 of 50.
@@ -103,7 +103,7 @@ We did not use a plain lookup table, even though the board is finite. The number
 "Even with a 5 × 5 view, 30% of test states were new. And a 5 × 5 view is too small to see an enemy coming before it reaches your trail, and we found that is exactly what decides games."
 
 **Why play against bots instead of each other?**
-"Because head-to-head results depend on the opponent. Our results form a loop where each algorithm has one it beats and one it loses to, so they cannot give a ranking. Fixed bots never change, so every algorithm faces exactly the same test."
+"Because head-to-head results depend on the opponent. PPO beats Double DQN and Double DQN beats Dyna, but PPO does not beat Dyna, so the results do not line up into a ranking. Fixed bots never change, so every algorithm faces exactly the same test."
 
 **Is the acting seat an advantage in head to head?**
 "We checked. Every pair played both ways round, and the agent in the first seat won 50% of all games, so there is no seat advantage."
