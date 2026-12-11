@@ -27,8 +27,9 @@ Pass a list of specs as the env's opponent pool.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .base import Opponent, bfs_first_action, safe_actions
 from .bots import ChaserBot, CutterBot, InvaderBot, LoopBot, ProwlerBot, RandomBot

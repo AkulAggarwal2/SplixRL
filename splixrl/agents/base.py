@@ -28,7 +28,7 @@ class Agent(ABC):
 
     @classmethod
     @abstractmethod
-    def load(cls, path: str, device: str = "cpu") -> "Agent":
+    def load(cls, path: str, device: str = "cpu") -> Agent:
         ...
 
 

@@ -16,8 +16,7 @@ def _manhattan_core(n, heads):
             best = 1 << 30
             for k in range(heads.shape[0]):
                 d = abs(r - heads[k, 0]) + abs(c - heads[k, 1])
-                if d < best:
-                    best = d
+                best = min(best, d)
             out[r, c] = best
     return out
 

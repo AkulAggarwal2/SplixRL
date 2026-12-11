@@ -9,4 +9,4 @@ from .rewards import RewardConfig
 
 register(id="SplixRL-v0", entry_point="splixrl.env:SplixEnv")
 
-__all__ = ["SplixEnv", "SplixGame", "ObsConfig", "RewardConfig", "build_obs"]
+__all__ = ["ObsConfig", "RewardConfig", "SplixEnv", "SplixGame", "build_obs"]

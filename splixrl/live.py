@@ -541,7 +541,7 @@ class WebRelay:
         files = fetch_splix_page()
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802
+            def do_GET(self):
                 path = self.path.split("?", 1)[0]
                 body = files.get(path if path != "/index.html" else "/")
                 if body is None and path == "/":

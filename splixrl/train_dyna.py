@@ -40,7 +40,7 @@ def add_dataclass_args(parser: argparse.ArgumentParser, cls, prefix: str = "") -
         flag = "--" + prefix + f.name.replace("_", "-")
         typ = type(f.default)
         if typ is bool:  # argparse's bool("False") is True
-            typ = lambda v: str(v).lower() in ("1", "true", "yes")  # noqa: E731
+            typ = lambda v: str(v).lower() in ("1", "true", "yes")
         parser.add_argument(flag, type=typ, default=None, help=f"default {f.default}")
 
 

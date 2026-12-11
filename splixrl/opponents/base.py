@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from collections import deque
-
 import numpy as np
 
-from ..game import DIRS, N_ACTIONS, SplixGame, turn
+from ..game import N_ACTIONS, SplixGame
 
 
 class Opponent:

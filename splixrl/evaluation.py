@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import csv
 import math
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Iterable, Sequence
 
 import numpy as np
 
@@ -76,8 +76,7 @@ class BotActor(Actor):
 
 def make_actor(spec: str, device: str = "cpu", act_margin: float = 0.0) -> Actor:
     """Bot name (``loop``, ``random`` ...) or path to a checkpoint (``frozen:`` optional)."""
-    if spec.startswith("frozen:"):
-        spec = spec[len("frozen:") :]
+    spec = spec.removeprefix("frozen:")
     if spec.partition("?")[0] in BOTS:
         return BotActor(spec)
     from .agents import load_agent

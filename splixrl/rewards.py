@@ -39,7 +39,7 @@ class RewardConfig:
     gamma: float = 0.99  # must equal the learner's discount for shaping to be exact
 
     @classmethod
-    def preset(cls, name: str) -> "RewardConfig":
+    def preset(cls, name: str) -> RewardConfig:
         """Named settings.
 
         v1:    +0.1 per cell, +3 per kill, -3 on death.
@@ -67,5 +67,5 @@ class RewardConfig:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict | None) -> "RewardConfig":
+    def from_dict(cls, d: dict | None) -> RewardConfig:
         return cls(**(d or {}))

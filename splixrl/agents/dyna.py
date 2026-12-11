@@ -25,8 +25,8 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 from ..game import N_ACTIONS, PAUSE, STRAIGHT, TURN_LEFT, TURN_RIGHT
 from ..obs import ObsConfig
@@ -554,7 +554,7 @@ class DynaAgent(Agent):
         )
 
     @classmethod
-    def load(cls, path: str, device: str = "cpu") -> "DynaAgent":
+    def load(cls, path: str, device: str = "cpu") -> DynaAgent:
         ck = torch.load(path, map_location=device, weights_only=False)
         agent = cls(
             ObsConfig.from_dict(ck["obs_config"]),

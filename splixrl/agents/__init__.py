@@ -42,4 +42,4 @@ def load_agent(path: str, device: str = "cpu") -> Agent:
     return agent
 
 
-__all__ = ["Agent", "REGISTRY", "agent_class", "load_agent"]
+__all__ = ["REGISTRY", "Agent", "agent_class", "load_agent"]

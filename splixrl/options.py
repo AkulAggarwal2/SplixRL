@@ -841,7 +841,7 @@ class OptionRunner:
                             # (touching it, or up to CORNER_GAP tiles away -- the gap gets taken
                             # too), leave from that land at the band's far edge and run along it:
                             # two sides of trail instead of three
-                            for g in range(0, CORNER_GAP + 1):
+                            for g in range(CORNER_GAP + 1):
                                 side = [(S[0] + k * dr - (g + 1) * pdir[0], S[1] + k * dc - (g + 1) * pdir[1]) for k in range(1, d + 1)]
                                 gap = [(S[0] + k * dr - j * pdir[0], S[1] + k * dc - j * pdir[1]) for k in range(1, d + 1) for j in range(1, g + 1)]
                                 if not all(0 <= x < n and 0 <= y < n for x, y in side + gap) or any(busy[x, y] for x, y in gap):
@@ -1242,7 +1242,7 @@ class OptionRunner:
 
 
 # ---------------------------------------------------------------- env and actor
-import gymnasium as gym  # noqa: E402
+import gymnasium as gym
 
 
 class OptionsEnv(gym.Wrapper):

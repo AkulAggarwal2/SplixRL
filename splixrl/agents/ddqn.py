@@ -56,5 +56,5 @@ class DDQNAgent(Agent):
         raise NotImplementedError
 
     @classmethod
-    def load(cls, path: str, device: str = "cpu") -> "DDQNAgent":
+    def load(cls, path: str, device: str = "cpu") -> DDQNAgent:
         raise NotImplementedError

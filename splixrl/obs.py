@@ -141,7 +141,7 @@ class ObsConfig:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "ObsConfig":
+    def from_dict(cls, d: dict) -> ObsConfig:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in d.items() if k in known})
 
