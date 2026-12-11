@@ -19,37 +19,40 @@ from .base import Agent, obs_to_torch
 
 @dataclass
 class PPOConfig:
-    gamma: float = 0.99            # must match ROUND0["gamma"]
-    gae_lambda: float = 0.95
+    gamma: float = 0.99
+    # gae is # important for PPO, it estimates if the value take now is better or worse than the policy. 
+    # setting it to 0.96 sets it near monte carlo while closer to 0 means it trusts the critic heavily
+    gae_lambda: float = 0.95 
     lr: float = 2.5e-4
-    anneal_lr: bool = True         # linearly decay lr to 0 over training
-    num_envs: int = 8              # parallel games per rollout
-    rollout_steps: int = 128       # steps per game per rollout -> batch = 8 * 128 = 1024
-    epochs: int = 4                # passes over each batch
+    anneal_lr: bool = True # linearly decay lr to 0 over training
+    num_envs: int = 8 # parallel games per rollout
+    rollout_steps: int = 128 # steps per game per rollout batch = 8 * 128 = 1024
+    epochs: int = 4 # passes over each batch
     minibatch_size: int = 256
-    clip_coef: float = 0.2         # PPO ratio clip
-    clip_vloss: bool = False       # value clipping; off because returns are ~tens, not ~1
-    ent_coef: float = 0.01         # entropy bonus (exploration)
+    clip_coef: float = 0.2 # PPO ratio clip
+    clip_vloss: bool = False # value clipping
+    ent_coef: float = 0.01 # entropy bonus (exploration)
     vf_coef: float = 0.5
     max_grad_norm: float = 0.5
-    target_kl: float = 0.0         # > 0: stop an update's epochs early if KL exceeds this
-    norm_adv: bool = True          # normalize advantages per minibatch
+    target_kl: float = 0.0 # > 0: stop an update's epochs early if KL exceeds this
+    norm_adv: bool = True # normalize advantages per minibatch
     hidden: int = 256
-    n_actions: int = N_ACTIONS     # evaluate() reads this to decide on pausing
+    n_actions: int = N_ACTIONS # evaluate() reads this to decide on pausing
 
     def to_dict(self) -> dict:
         return asdict(self)
 
+# setup the neural network for actor critic
 def layer_init(layer: nn.Linear | nn.Conv2d, std: float = float(np.sqrt(2)), bias: float = 0.0) -> nn.Linear | nn.Conv2d:
-    "Orthagonal init, the standard choice for PPO"
+    "Initalizes each layer's weights usign orthagonal initalization"
 
-    nn.init.orthogonal_(layer.weight, std)
+    nn.init.orthogonal_(layer.weight, std) # ortahgonal so that there's no stretching or shrinking while a signal passes through several layers in row
     if layer.bias is not None: 
       nn.init.constant_(layer.bias, bias) 
     return layer
 
 class ActorCritic(nn.Module): 
-    "grid -> conv turnk"
+    "grid is a (c, h, w) image -> conv trunk"
     "concat vec -> hidden -> (policy logits, value)"
 
     def __init__(self, grid_shape: tuple[int, int, int], n_vec: int, hidden: int, n_actions: int):
@@ -63,8 +66,11 @@ class ActorCritic(nn.Module):
         )
         with torch.no_grad(): 
             n = self.conv(torch.zeros(1, c, h, w)).shape[1]
+        
+        # Setting up the actor critic. policy maps that representation to n_action logits. The actor
         self.body = nn.Sequential(layer_init(nn.Linear(n + n_vec, hidden)), nn.ReLU())
-        self.policy = layer_init(nn.Linear(hidden, n_actions), std=0.01) # near-uniform at the start 
+        self.policy = layer_init(nn.Linear(hidden, n_actions), std=0.01) # near-uniform at the start
+        # this maps the same represenation to a number V(s) which is the critic 
         self.value = layer_init(nn.Linear(hidden, 1), std=1.0)
     
     def forward(self, grid: torch.Tensor, vec: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]: 
